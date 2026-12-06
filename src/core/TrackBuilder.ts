@@ -810,6 +810,10 @@ function buildRibbon(
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+
+  geometry.computeBoundingBox();
+
+  geometry.computeBoundingSphere();
   return geometry;
 }
 
@@ -859,6 +863,10 @@ function buildStripeRibbon(
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+
+  geometry.computeBoundingBox();
+
+  geometry.computeBoundingSphere();
   return geometry;
 }
 
@@ -891,6 +899,10 @@ function buildWall(
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+
+  geometry.computeBoundingBox();
+
+  geometry.computeBoundingSphere();
   return geometry;
 }
 
@@ -941,6 +953,10 @@ function buildTerrainShoulder(
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+
+  geometry.computeBoundingBox();
+
+  geometry.computeBoundingSphere();
   return geometry;
 }
 
@@ -979,6 +995,10 @@ function buildDashedCentreLine(path: TrackPath, lift: number): THREE.BufferGeome
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+
+  geometry.computeBoundingBox();
+
+  geometry.computeBoundingSphere();
   return geometry;
 }
 
@@ -1428,6 +1448,56 @@ export class TrackView {
     this.buildAdGantries();
     this.buildBrakeBoards();
     this.buildTrackLights();
+    this.clampTerrainAgainstRoads();
+    this.finalizeRenderBounds();
+  }
+
+  /** Second, float-safe clamp pass over every shoulder vertex. */
+  private clampTerrainAgainstRoads(): void {
+    const half = this.path.halfWidth;
+    for (const shoulder of this.terrainShoulders) {
+      const attribute = shoulder.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < attribute.count; i++) {
+        const floor = this.clearance.lowestRoadY(
+          attribute.getX(i),
+          attribute.getZ(i),
+          half + 6.0,
+        );
+        if (floor === null) continue;
+        attribute.setY(i, Math.min(attribute.getY(i), floor - 0.7));
+      }
+      attribute.needsUpdate = true;
+      shoulder.geometry.computeBoundingBox();
+      shoulder.geometry.computeBoundingSphere();
+    }
+  }
+
+  /**
+   * Rebuild all procedural geometry and instance bounds once every mesh has
+   * its final vertex positions/instance matrices. Without this, Three.js can
+   * cull long ribbons, hills or instanced props prematurely at screen edges.
+   */
+  private finalizeRenderBounds(): void {
+    this.group.traverse((object) => {
+      if (
+        object instanceof THREE.Mesh ||
+        object instanceof THREE.Points ||
+        object instanceof THREE.Line
+      ) {
+        if (object.geometry) {
+          object.geometry.computeBoundingBox();
+          object.geometry.computeBoundingSphere();
+        }
+      }
+      if (object instanceof THREE.InstancedMesh) {
+        object.computeBoundingBox();
+        object.computeBoundingSphere();
+      }
+    });
+    for (const shoulder of this.terrainShoulders) {
+      // These two ribbons wrap the entire circuit; culling them has no benefit.
+      shoulder.frustumCulled = false;
+    }
   }
 
   /**
@@ -1860,6 +1930,10 @@ export class TrackView {
     geometry.setIndex([0, 2, 1, 0, 3, 2]);
     geometry.computeVertexNormals();
 
+    geometry.computeBoundingBox();
+
+    geometry.computeBoundingSphere();
+
     const texture = this.adoptTexture(makeCheckerTexture());
     const material = this.adoptMaterial(
       new THREE.MeshBasicMaterial({
@@ -2174,14 +2248,24 @@ export class TrackView {
     for (let attempt = 0; attempt < hillCount * 12 && hillIndex < hillCount; attempt++) {
       const x = THREE.MathUtils.lerp(minX - 260, maxX + 260, rand());
       const z = THREE.MathUtils.lerp(minZ - 260, maxZ + 260, rand());
-      if (scenery === 'harbor' && x < this.harborShoreX + 80) continue;
       const width = 24 + rand() * 80;
-      if (!this.isSafePropLocation(x, z, width * 0.55 + 8)) continue;
+      const depthScale = width * (0.62 + rand() * 0.55);
+      // DodecahedronGeometry has radius 1, so the larger horizontal scale is
+      // the real mountain radius. The whole skirt must clear the guardrail.
+      const mountainRadius = Math.max(width, depthScale);
+      if (!this.isSafePropLocation(x, z, mountainRadius + 8.0)) continue;
+      if (
+        scenery === 'harbor' &&
+        x - mountainRadius < this.harborShoreX + 4
+      ) {
+        continue;
+      }
       const height = 5 + rand() * 24;
       const baseY = scenery === 'harbor' ? this.harborLandTopY : GROUND_Y;
-      hillDummy.position.set(x, baseY + height * 0.27, z);
+      // Sink every mountain 2 m so its lowest facets never hover over terrain.
+      hillDummy.position.set(x, baseY + height * 0.27 - 2, z);
       hillDummy.rotation.set(0, rand() * Math.PI, rand() * 0.12 - 0.06);
-      hillDummy.scale.set(width, height, width * (0.62 + rand() * 0.55));
+      hillDummy.scale.set(width, height, depthScale);
       hillDummy.updateMatrix();
       hills.setMatrixAt(hillIndex++, hillDummy.matrix);
     }
@@ -2385,8 +2469,8 @@ export class TrackView {
         const x = THREE.MathUtils.lerp(minX, maxX, rand());
         const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
         const scale = 4 + rand() * 15;
-        if (!this.isSafePropLocation(x, z, 4.5 + scale)) continue;
-        dummy.position.set(x, GROUND_Y + scale * 0.35, z);
+        if (!this.isSafePropLocation(x, z, scale + 8.0)) continue;
+        dummy.position.set(x, GROUND_Y + scale * 0.35 - 1, z);
         dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.4);
         dummy.scale.set(scale, scale * (0.55 + rand() * 0.5), scale * 0.8);
         dummy.updateMatrix();
@@ -3382,6 +3466,8 @@ export class TrackView {
     tireOnRoad: number;
     lightOnRoad: number;
     hillOnRoad: number;
+    mountainIntrusion: number;
+    rockIntrusion: number;
     supportOnLowerRoad: number;
     sidePierOnLowerRoad: number;
     portalColumnOnRoad: number;
@@ -3404,6 +3490,8 @@ export class TrackView {
       tireOnRoad: 0,
       lightOnRoad: 0,
       hillOnRoad: 0,
+      mountainIntrusion: 0,
+      rockIntrusion: 0,
       supportOnLowerRoad: 0,
       sidePierOnLowerRoad: 0,
       portalColumnOnRoad: 0,
@@ -3481,12 +3569,37 @@ export class TrackView {
         !this.isSafePropLocation(
           position.x,
           position.z,
-          8 + Math.max(scale.x, scale.z) * 0.55,
+          8 + Math.max(scale.x, scale.z),
         )
       ) {
         result.hillOnRoad++;
       }
     });
+    const auditLargeFormation = (
+      name: string,
+      target: 'mountainIntrusion' | 'rockIntrusion',
+    ): void => {
+      const object = this.group.getObjectByName(name);
+      if (!(object instanceof THREE.InstancedMesh)) return;
+      object.geometry.computeBoundingBox();
+      const bounds = object.geometry.boundingBox;
+      if (!bounds) return;
+      const extentX = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
+      const extentZ = Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z));
+      for (let i = 0; i < object.count; i++) {
+        object.getMatrixAt(i, matrix);
+        matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+        const radius = Math.max(
+          extentX * Math.abs(dummy.scale.x),
+          extentZ * Math.abs(dummy.scale.z),
+        );
+        if (!this.isSafePropLocation(dummy.position.x, dummy.position.z, radius + 8.0)) {
+          result[target]++;
+        }
+      }
+    };
+    auditLargeFormation('terrain-hills', 'mountainIntrusion');
+    auditLargeFormation('mountain-rocks', 'rockIntrusion');
     iterate('support-pillars', (position, scale) => {
       const top = position.y + scale.y / 2;
       if (this.clearance.nearestLowerRoad(position.x, position.z, half + 3, top)) {

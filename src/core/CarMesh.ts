@@ -834,11 +834,11 @@ function makeLoftedBodyGeometry(spec: ModelSpec): THREE.BufferGeometry {
  */
 function makeCanopyGeometry(spec: ModelSpec, roofY: number): THREE.BufferGeometry {
   const baseHalf = spec.bodyWidth / 2;
-  const stations = [-1.55, -1.18, -0.78, -0.32, 0.16, 0.58, 0.94];
-  const topFactors = [0.83, 0.96, 1, 1, 1, 0.95, 0.81];
-  const sillFactors = [0.61, 0.65, 0.67, 0.68, 0.67, 0.63, 0.56];
-  const widths = [0.86, 0.93, 0.97, 0.98, 0.96, 0.9, 0.72];
-  const roofWidths = [0.34, 0.41, 0.45, 0.45, 0.43, 0.37, 0.27];
+  const stations = [-1.55, -1.18, -0.78, -0.32, 0.1, 0.42, 0.7];
+  const topFactors = [0.83, 0.96, 1, 1, 1, 1, 0.92];
+  const sillFactors = [0.61, 0.65, 0.67, 0.68, 0.68, 0.68, 0.76];
+  const widths = [0.86, 0.93, 0.97, 0.98, 0.97, 0.92, 0.72];
+  const roofWidths = [0.34, 0.41, 0.45, 0.45, 0.44, 0.39, 0.28];
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -1086,6 +1086,17 @@ export class CarMesh {
     const headlightMat = this.material(
       new THREE.MeshBasicMaterial({ color: '#eaffff', toneMapped: false }),
     );
+    // Legacy model-specific light bars are kept as invisible placeholders so
+    // the shared signature geometry still builds around clean universal LEDs.
+    const legacyLightMat = this.material(
+      new THREE.MeshBasicMaterial({
+        color: '#000000',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
     const tailMat = this.material(
       new THREE.MeshBasicMaterial({ color: '#ff1e56', toneMapped: false }),
     );
@@ -1169,20 +1180,6 @@ export class CarMesh {
         );
         wiper.rotation.z = side * 0.22;
       }
-      const louverCount = this.style === 'amg-gt' ? 7 : 4;
-      for (let i = 0; i < louverCount; i++) {
-        const z = front - 0.95 - i * 0.12;
-        const louver = this.addBox(
-          bodyWidth * 0.42,
-          0.016,
-          0.055,
-          i % 2 === 0 ? -0.08 : 0.08,
-          roofY * 0.73,
-          z,
-          carbonMat,
-        );
-        louver.rotation.x = -0.06;
-      }
       if (spec.engineGlass) {
         for (let i = 0; i < 4; i++) {
           this.addBox(
@@ -1199,27 +1196,44 @@ export class CarMesh {
     }
 
     // ---- Lights --------------------------------------------------
-    for (const side of [-1, 1]) {
-      this.addBox(0.6, 0.095, 0.06, side * 0.54, 0.585, front - 0.18, carbonMat);
-      const lamp = this.addBox(0.52, 0.03, 0.035, side * 0.55, 0.595, front - 0.13, headlightMat);
-      lamp.rotation.y = side * 0.1;
+    for (const side of [-1, 1] as const) {
+      this.addBox(0.58, 0.075, 0.055, side * 0.54, 0.585, front - 0.18, carbonMat);
+      // One crisp L-shaped LED per side: horizontal bar plus a short vertical
+      // outer upturn. No overlapping signature strips.
+      const horizontal = this.addBox(
+        0.46,
+        0.024,
+        0.03,
+        side * 0.55,
+        0.585,
+        front - 0.105,
+        headlightMat,
+      );
+      horizontal.rotation.y = side * 0.08;
+      const vertical = this.addBox(
+        0.028,
+        0.095,
+        0.03,
+        side * 0.765,
+        0.635,
+        front - 0.105,
+        headlightMat,
+      );
+      vertical.rotation.y = side * 0.08;
       const glowMat = this.material(
         new THREE.MeshBasicMaterial({
           map: glowTexture,
           color: '#c9ffff',
           transparent: true,
-          opacity: 0.55,
+          opacity: 0.28,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           toneMapped: false,
         }),
       );
-      const glow = new THREE.Mesh(this.track(new THREE.PlaneGeometry(0.85, 0.3)), glowMat);
+      const glow = new THREE.Mesh(this.track(new THREE.PlaneGeometry(0.7, 0.22)), glowMat);
       glow.position.set(side * 0.55, 0.6, front - 0.1);
       this.bodyGroup.add(glow);
-
-      // Fine LED DRL underline beneath each main lamp.
-      this.addBox(0.44, 0.012, 0.02, side * 0.55, 0.548, front - 0.095, headlightMat);
     }
 
     // ---- Black honeycomb grille ---------------------------------
@@ -1241,7 +1255,7 @@ export class CarMesh {
     grille.position.set(0, 0.355, front + 0.025);
     this.bodyGroup.add(grille);
 
-    this.buildFrontSignature(front, carbonMat, accentMat, headlightMat, bodyMat);
+    this.buildFrontSignature(front, carbonMat, accentMat, legacyLightMat, bodyMat);
 
     this.addBox(1.82, 0.11, 0.06, 0, 0.73, tail + 0.02, carbonMat);
     this.addBox(1.72, 0.04, 0.03, 0, 0.735, tail - 0.015, tailMat);
@@ -1389,7 +1403,7 @@ export class CarMesh {
     const baseHalf = spec.bodyWidth / 2;
     for (const side of [-1, 1] as const) {
       this.addPillarRod(
-        new THREE.Vector3(side * baseHalf * 0.8, roofY * 0.6, 0.92),
+        new THREE.Vector3(side * baseHalf * 0.74, roofY * 0.7, 0.7),
         new THREE.Vector3(side * baseHalf * 0.38, roofY * 0.95, 0.18),
         0.032,
         carbon,
@@ -1839,86 +1853,89 @@ export class CarMesh {
   ): void {
     const tail = this.rear;
     const addSupports = (width: number, y: number, z: number, height: number): void => {
+      const embed = 0.48;
+      const plateHeight = height + embed;
       for (const side of [-1, 1]) {
         const x = side * (width / 2 - 0.23);
-        // Two slim plates with an open gap read as a hollow GT support.
-        this.addBox(0.026, height, 0.105, x, y - height / 2, z - 0.075, carbon);
-        this.addBox(0.026, height, 0.105, x, y - height / 2, z + 0.075, carbon);
-        this.addBox(0.034, 0.032, 0.21, x, y - 0.016, z, carbon);
-        this.addBox(0.034, 0.03, 0.2, x, y - height + 0.015, z, carbon);
+        // Thick twin plates run below the deck line and disappear into the
+        // trunk lid, so the wing can never look detached from the body.
+        this.addBox(0.062, plateHeight, 0.16, x, y - plateHeight / 2, z - 0.085, carbon);
+        this.addBox(0.062, plateHeight, 0.16, x, y - plateHeight / 2, z + 0.085, carbon);
+        this.addBox(0.085, 0.038, 0.3, x, y - 0.018, z, carbon);
+        this.addBox(0.085, 0.04, 0.28, x, y - height - 0.2, z, carbon);
       }
     };
 
     switch (spec.wing) {
       case 'supra': {
         const width = bodyWidth + 0.32;
-        addSupports(width, 1.52, tail + 0.46, 0.45);
-        const wing = this.addBox(width, 0.055, 0.45, 0, 1.54, tail + 0.5, carbon);
+        addSupports(width, 1.42, tail + 0.46, 0.45);
+        const wing = this.addBox(width, 0.055, 0.45, 0, 1.44, tail + 0.5, carbon);
         wing.rotation.x = -0.08;
         for (const side of [-1, 1]) {
-          const tip = this.addBox(0.06, 0.26, 0.5, side * (width / 2), 1.6, tail + 0.5, carbon);
+          const tip = this.addBox(0.06, 0.26, 0.5, side * (width / 2), 1.5, tail + 0.5, carbon);
           tip.rotation.z = side * 0.08;
         }
-        this.addBox(width, 0.014, 0.05, 0, 1.57, tail + 0.31, accent);
+        this.addBox(width, 0.014, 0.05, 0, 1.47, tail + 0.31, accent);
         break;
       }
       case 'nsx': {
         const width = bodyWidth + 0.12;
-        addSupports(width, 1.0, tail + 0.34, 0.16);
-        const wing = this.addBox(width, 0.04, 0.34, 0, 1.02, tail + 0.36, carbon);
+        addSupports(width, 0.94, tail + 0.34, 0.16);
+        const wing = this.addBox(width, 0.04, 0.34, 0, 0.96, tail + 0.36, carbon);
         wing.rotation.x = -0.12;
-        this.addBox(width * 0.9, 0.012, 0.035, 0, 1.045, tail + 0.22, accent);
+        this.addBox(width * 0.9, 0.012, 0.035, 0, 0.985, tail + 0.22, accent);
         break;
       }
       case 'dtm': {
         const width = bodyWidth + 0.3;
-        addSupports(width, 1.36, tail + 0.4, 0.42);
-        const wing = this.addBox(width, 0.06, 0.48, 0, 1.39, tail + 0.42, carbon);
+        addSupports(width, 1.26, tail + 0.4, 0.42);
+        const wing = this.addBox(width, 0.06, 0.48, 0, 1.29, tail + 0.42, carbon);
         wing.rotation.x = -0.05;
         for (const side of [-1, 1]) {
-          this.addBox(0.055, 0.42, 0.58, side * (width / 2), 1.39, tail + 0.4, carbon);
+          this.addBox(0.055, 0.42, 0.58, side * (width / 2), 1.29, tail + 0.4, carbon);
         }
-        this.addBox(width, 0.014, 0.045, 0, 1.42, tail + 0.24, accent);
+        this.addBox(width, 0.014, 0.045, 0, 1.32, tail + 0.24, accent);
         break;
       }
       case 'duck': {
         const width = bodyWidth + 0.16;
-        const wing = this.addBox(width, 0.045, 0.4, 0, 0.98, tail + 0.35, carbon);
+        const wing = this.addBox(width, 0.045, 0.4, 0, 0.92, tail + 0.35, carbon);
         wing.rotation.x = -0.2;
         for (const side of [-1, 1]) {
-          this.addBox(0.05, 0.11, 0.34, side * (width / 2), 1.03, tail + 0.34, carbon);
+          this.addBox(0.05, 0.11, 0.34, side * (width / 2), 0.97, tail + 0.34, carbon);
         }
-        this.addBox(width * 0.85, 0.012, 0.04, 0, 1.01, tail + 0.2, accent);
+        this.addBox(width * 0.85, 0.012, 0.04, 0, 0.95, tail + 0.2, accent);
         break;
       }
       case 'active': {
         const width = bodyWidth + 0.15;
-        addSupports(width, 1.06, tail + 0.3, 0.18);
-        const wing = this.addBox(width, 0.035, 0.34, 0, 1.08, tail + 0.3, carbon);
+        addSupports(width, 0.98, tail + 0.3, 0.18);
+        const wing = this.addBox(width, 0.035, 0.34, 0, 1.0, tail + 0.3, carbon);
         wing.rotation.x = -0.16;
-        this.addBox(width * 0.9, 0.011, 0.035, 0, 1.105, tail + 0.18, accent);
+        this.addBox(width * 0.9, 0.011, 0.035, 0, 1.025, tail + 0.18, accent);
         break;
       }
       case 'f40': {
         const width = bodyWidth + 0.28;
-        addSupports(width, 1.3, tail + 0.33, 0.38);
-        this.addBox(width, 0.07, 0.5, 0, 1.33, tail + 0.36, carbon);
+        addSupports(width, 1.2, tail + 0.33, 0.38);
+        this.addBox(width, 0.07, 0.5, 0, 1.23, tail + 0.36, carbon);
         for (const side of [-1, 1]) {
-          this.addBox(0.06, 0.46, 0.55, side * (width / 2), 1.33, tail + 0.35, carbon);
+          this.addBox(0.06, 0.46, 0.55, side * (width / 2), 1.23, tail + 0.35, carbon);
         }
-        this.addBox(width, 0.016, 0.05, 0, 1.37, tail + 0.19, accent);
+        this.addBox(width, 0.016, 0.05, 0, 1.27, tail + 0.19, accent);
         break;
       }
       case 'svj': {
         const width = bodyWidth + 0.34;
-        addSupports(width, 1.38, tail + 0.34, 0.48);
-        const wing = this.addBox(width, 0.06, 0.5, 0, 1.41, tail + 0.37, carbon);
+        addSupports(width, 1.28, tail + 0.34, 0.48);
+        const wing = this.addBox(width, 0.06, 0.5, 0, 1.31, tail + 0.37, carbon);
         wing.rotation.x = -0.08;
         for (const side of [-1, 1]) {
-          this.addBox(0.06, 0.34, 0.6, side * (width / 2), 1.43, tail + 0.37, carbon);
+          this.addBox(0.06, 0.34, 0.6, side * (width / 2), 1.33, tail + 0.37, carbon);
         }
-        this.addBox(0.045, 0.36, 0.52, 0, 1.23, tail + 0.36, carbon);
-        this.addBox(width, 0.015, 0.045, 0, 1.44, tail + 0.2, accent);
+        this.addBox(0.045, 0.36, 0.52, 0, 1.13, tail + 0.36, carbon);
+        this.addBox(width, 0.015, 0.045, 0, 1.34, tail + 0.2, accent);
         break;
       }
       default:
