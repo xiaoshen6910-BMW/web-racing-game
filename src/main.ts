@@ -368,10 +368,17 @@ class GameApp {
 
     const panelGeometry = new THREE.PlaneGeometry(18, 8);
     const panels: { color: string; x: number; y: number; z: number; sx: number; sy: number }[] = [
-      { color: '#00f0ff', x: -26, y: 8, z: -16, sx: 1.4, sy: 0.9 },
-      { color: '#ff2a85', x: 26, y: 7, z: -10, sx: 1.2, sy: 0.8 },
-      { color: '#7c4dff', x: 3, y: 16, z: 28, sx: 1.6, sy: 0.7 },
-      { color: '#ffbe0b', x: -22, y: -4, z: 22, sx: 0.9, sy: 0.45 },
+      // Tall, narrow studio softboxes create the long flowing highlights on
+      // the bodywork; the coloured panels add a subtle cyber edge.
+      { color: '#fff6e8', x: -31, y: 10, z: 3, sx: 0.2, sy: 2.5 },
+      { color: '#eef8ff', x: 31, y: 10, z: 3, sx: 0.2, sy: 2.5 },
+      { color: '#ffffff', x: -12, y: 27, z: 6, sx: 2.7, sy: 0.2 },
+      { color: '#fff1d6', x: 13, y: 27, z: -2, sx: 2.4, sy: 0.18 },
+      { color: '#f2fbff', x: 0, y: 24, z: -24, sx: 2.2, sy: 0.16 },
+      { color: '#00f0ff', x: -26, y: 6, z: -18, sx: 0.7, sy: 1.1 },
+      { color: '#ff2a85', x: 26, y: 5, z: -14, sx: 0.65, sy: 0.9 },
+      { color: '#7c4dff', x: 3, y: 13, z: 28, sx: 1.1, sy: 0.6 },
+      { color: '#ffbe0b', x: -22, y: -3, z: 22, sx: 0.7, sy: 0.42 },
     ];
     for (const panel of panels) {
       const material = new THREE.MeshBasicMaterial({
@@ -392,6 +399,14 @@ class GameApp {
     overhead.position.set(0, 26, 0);
     overhead.lookAt(0, 0, 0);
     envScene.add(overhead);
+
+    const studioFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(90, 90),
+      new THREE.MeshBasicMaterial({ color: '#3b414d', side: THREE.DoubleSide }),
+    );
+    studioFloor.rotation.x = -Math.PI / 2;
+    studioFloor.position.y = -7;
+    envScene.add(studioFloor);
 
     const environmentTarget = pmrem.fromScene(envScene, 0.035);
     this.scene.environment = environmentTarget.texture;
@@ -436,24 +451,56 @@ class GameApp {
   private applyTrackTheme(track: TrackConfig): void {
     const wet = this.weather === 'HEAVY_RAIN';
     const sunset = this.weather === 'SUNSET_CLEAR';
-    const sky = sunset ? '#2b1055' : wet ? '#0f172a' : '#050814';
-    const fog = sunset ? '#8b4a3f' : wet ? '#0f172a' : '#050814';
-    this.scene.fog = new THREE.FogExp2(fog, sunset ? 0.0009 : wet ? 0.0022 : 0.00135);
+    const daylight = this.weather === 'DAYLIGHT_CLEAR';
+    const sky = daylight
+      ? '#bae6fd'
+      : sunset
+        ? '#2b1055'
+        : wet
+          ? '#0f172a'
+          : '#050814';
+    const fog = daylight
+      ? '#cfe8f7'
+      : sunset
+        ? '#8b4a3f'
+        : wet
+          ? '#0f172a'
+          : '#050814';
+    this.scene.fog = new THREE.FogExp2(
+      fog,
+      daylight ? 0.00032 : sunset ? 0.0009 : wet ? 0.0022 : 0.00135,
+    );
     this.scene.background = new THREE.Color(sky);
-    this.hemiLight.color.set(sunset ? '#ffbc78' : wet ? '#2b3a50' : '#0a1122');
-    this.hemiLight.groundColor.set(sunset ? '#4b1d2f' : wet ? '#0f172a' : '#050814');
-    this.hemiBaseIntensity = sunset ? 1.8 : wet ? 1.0 : 0.86;
+    this.hemiLight.color.set(
+      daylight ? '#e0f2fe' : sunset ? '#ffbc78' : wet ? '#2b3a50' : '#0a1122',
+    );
+    this.hemiLight.groundColor.set(
+      daylight ? '#65744f' : sunset ? '#4b1d2f' : wet ? '#0f172a' : '#050814',
+    );
+    this.hemiBaseIntensity = daylight ? 1.55 : sunset ? 1.8 : wet ? 1.0 : 0.86;
     this.hemiLight.intensity = this.hemiBaseIntensity;
-    this.keyLight.color.set(sunset ? '#ffcf91' : wet ? '#a8c2de' : '#b8d5ff');
-    this.keyBaseIntensity = sunset ? 1.8 : wet ? 1.3 : 1.0;
+    this.keyLight.color.set(
+      daylight ? '#fff8e8' : sunset ? '#ffcf91' : wet ? '#a8c2de' : '#b8d5ff',
+    );
+    this.keyBaseIntensity = daylight ? 2.2 : sunset ? 1.8 : wet ? 1.3 : 1.0;
     this.keyLight.intensity = this.keyBaseIntensity;
-    this.rimLight.color.set(sunset ? '#ff8b4c' : wet ? '#6b9bbf' : track.neonColor);
-    this.rimLight.intensity = sunset ? 1.1 : wet ? 0.95 : 1.55;
-    this.warmLight.color.set(sunset ? '#ff7b00' : wet ? '#4c7298' : track.neonColor);
-    this.warmLight.intensity = sunset ? 30 : wet ? 9 : 16;
-    this.renderer.toneMappingExposure = sunset ? 1.2 : wet ? 1.08 : 1.04;
+    this.rimLight.color.set(
+      daylight ? '#dff4ff' : sunset ? '#ff8b4c' : wet ? '#6b9bbf' : track.neonColor,
+    );
+    this.rimLight.intensity = daylight ? 0.55 : sunset ? 1.1 : wet ? 0.95 : 1.55;
+    this.warmLight.color.set(
+      daylight ? '#ffe8b0' : sunset ? '#ff7b00' : wet ? '#4c7298' : track.neonColor,
+    );
+    this.warmLight.intensity = daylight ? 6 : sunset ? 30 : wet ? 9 : 16;
+    this.renderer.toneMappingExposure = daylight ? 1.0 : sunset ? 1.2 : wet ? 1.08 : 1.04;
     if ('environmentIntensity' in this.scene) {
-      this.scene.environmentIntensity = sunset ? 0.92 : wet ? 0.76 : 0.7;
+      this.scene.environmentIntensity = daylight
+        ? 1.2
+        : sunset
+          ? 0.92
+          : wet
+            ? 0.76
+            : 0.7;
     }
     this.lightningTimer = wet ? 12 + Math.random() * 6 : 0;
     this.lightningFlash = 0;
@@ -461,10 +508,13 @@ class GameApp {
     this.trackView?.setWeather(this.weather);
     this.weatherSystem.setWeather(this.weather);
     this.applyCarWeather();
-    applyCssTheme(sunset ? '#ff9a4a' : wet ? '#7fb8ff' : track.neonColor);
+    applyCssTheme(
+      daylight ? '#38bdf8' : sunset ? '#ff9a4a' : wet ? '#7fb8ff' : track.neonColor,
+    );
+    document.body.classList.toggle('weather-daylight', daylight);
     document.body.classList.toggle('weather-sunset', sunset);
     document.body.classList.toggle('weather-storm', wet);
-    document.body.classList.toggle('weather-midnight', !sunset && !wet);
+    document.body.classList.toggle('weather-midnight', !daylight && !sunset && !wet);
   }
 
   private buildSession(track: TrackConfig, car: CarConfig, paint: string): void {
@@ -1075,11 +1125,13 @@ class GameApp {
     this.applyTrackTheme(this.trackConfig);
     this.renderMenu();
     const label =
-      weather === 'HEAVY_RAIN'
-        ? '暴雨 // HEAVY RAIN'
-        : weather === 'SUNSET_CLEAR'
-          ? '黄昏 // SUNSET'
-          : '午夜 // MIDNIGHT';
+      weather === 'DAYLIGHT_CLEAR'
+        ? '白昼 // DAYLIGHT'
+        : weather === 'HEAVY_RAIN'
+          ? '暴雨 // HEAVY RAIN'
+          : weather === 'SUNSET_CLEAR'
+            ? '黄昏 // SUNSET'
+            : '午夜 // MIDNIGHT';
     this.showMenuToast(`天气切换：${label}`);
   }
 

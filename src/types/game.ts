@@ -6,7 +6,11 @@ export type GameMode =
   | 'DRIFT_ATTACK'
   | 'HOT_PURSUIT'
   | 'CHAMPIONSHIP';
-export type WeatherType = 'SUNSET_CLEAR' | 'MIDNIGHT_NEON' | 'HEAVY_RAIN';
+export type WeatherType =
+  | 'DAYLIGHT_CLEAR'
+  | 'SUNSET_CLEAR'
+  | 'MIDNIGHT_NEON'
+  | 'HEAVY_RAIN';
 export type WheelStyle = 'SPOKE_5' | 'MULTI_SPOKE' | 'AERO_DISC';
 export type FlameColor = 'CYAN_BLUE' | 'NEON_PURPLE' | 'SOLAR_GOLD' | 'TOXIC_GREEN';
 export type CarArchetype = 'BALANCED' | 'SPEED' | 'DRIFT';

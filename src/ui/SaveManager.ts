@@ -70,7 +70,12 @@ function isGhostFrameArray(value: unknown): value is GhostFrame[] {
 }
 
 function isWeather(value: unknown): value is WeatherType {
-  return value === 'SUNSET_CLEAR' || value === 'MIDNIGHT_NEON' || value === 'HEAVY_RAIN';
+  return (
+    value === 'DAYLIGHT_CLEAR' ||
+    value === 'SUNSET_CLEAR' ||
+    value === 'MIDNIGHT_NEON' ||
+    value === 'HEAVY_RAIN'
+  );
 }
 
 function isWheelStyle(value: unknown): value is WheelStyle {

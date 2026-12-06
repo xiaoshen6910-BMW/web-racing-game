@@ -103,6 +103,44 @@ function makeGroundLightTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+function makeHoneycombTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#050608';
+  ctx.fillRect(0, 0, size, size);
+  const radius = 15;
+  const stepX = radius * 1.5;
+  const stepY = Math.sqrt(3) * radius;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(174,188,205,0.95)';
+  for (let col = -1; col < size / stepX + 1; col++) {
+    for (let row = -1; row < size / stepY + 1; row++) {
+      const cx = col * stepX;
+      const cy = row * stepY + (col % 2 === 0 ? 0 : stepY / 2);
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const angle = (Math.PI / 3) * k;
+        const x = cx + Math.cos(angle) * radius;
+        const y = cy + Math.sin(angle) * radius;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(5, 1.4);
+  texture.anisotropy = 4;
+  return texture;
+}
+
 function makeGlowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -669,37 +707,182 @@ const MODEL_SPECS: Record<CarModelId, ModelSpec> = {
   },
 };
 
-function makeBodyProfile(spec: ModelSpec): THREE.Shape {
-  const shape = new THREE.Shape();
-  const top = spec.top;
-  const rearTop = top[0]!;
-  const noseTop = top[top.length - 1]!;
-  const noseBottom = 0.2;
+function sampleTopProfile(top: [number, number][], z: number): number {
+  const first = top[0]!;
+  const last = top[top.length - 1]!;
+  if (z <= first[0]) return first[1];
+  if (z >= last[0]) return last[1];
+  let i = 0;
+  while (i < top.length - 2 && z > top[i + 1]![0]) i++;
+  const p0 = top[Math.max(0, i - 1)]!;
+  const p1 = top[i]!;
+  const p2 = top[i + 1]!;
+  const p3 = top[Math.min(top.length - 1, i + 2)]!;
+  const t = (z - p1[0]) / Math.max(1e-5, p2[0] - p1[0]);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    0.5 *
+    (2 * p1[1] +
+      (-p0[1] + p2[1]) * t +
+      (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
+      (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
+  );
+}
 
-  shape.moveTo(spec.tail + 0.06, 0.3);
-  shape.lineTo(spec.tail, Math.min(rearTop[1] - 0.2, 0.55));
-  shape.quadraticCurveTo(spec.tail + 0.015, rearTop[1] - 0.08, rearTop[0] + 0.05, rearTop[1]);
+/**
+ * 12-station lofted body. The old ExtrudeGeometry gave square shoulders and a
+ * flat side wall; these rings instead model a low nose, flared wheel arches,
+ * tumblehome and a tapered fastback roof with one continuous smooth surface.
+ */
+function makeLoftedBodyGeometry(spec: ModelSpec): THREE.BufferGeometry {
+  const sectionTs = [0, 0.055, 0.14, 0.25, 0.36, 0.47, 0.58, 0.68, 0.77, 0.85, 0.93, 1];
+  const baseHalf = spec.bodyWidth / 2;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const ringSize = 16;
 
-  if (spec.smooth) {
-    shape.splineThru(top.slice(1).map(([x, y]) => new THREE.Vector2(x, y)));
-  } else {
-    for (let i = 1; i < top.length; i++) {
-      const [x, y] = top[i]!;
-      shape.lineTo(x, y);
+  const buildRing = (t: number): { z: number; points: [number, number][] } => {
+    const z = THREE.MathUtils.lerp(spec.tail, spec.nose, t);
+    const endScale = 0.8 + 0.2 * Math.pow(Math.sin(Math.PI * t), 0.45);
+    const frontBulge = 0.095 * Math.exp(-Math.pow((z - spec.frontAxle) / 0.56, 2));
+    const rearBulge = 0.115 * Math.exp(-Math.pow((z - spec.rearAxle) / 0.62, 2));
+    const maxHalf = baseHalf * endScale * 1.02 + frontBulge + rearBulge;
+    const topY = Math.max(0.38, sampleTopProfile(spec.top, z) + 0.006);
+    const bottomY = 0.19 + 0.035 * (1 - Math.pow(Math.sin(Math.PI * t), 0.5));
+    const cabin =
+      THREE.MathUtils.smoothstep(z, -1.5, -0.9) *
+      (1 - THREE.MathUtils.smoothstep(z, 0.45, 1.05));
+    const beltY = bottomY + (topY - bottomY) * 0.58;
+    const shoulderY = topY - 0.15;
+    const roofEdgeY = topY - 0.055;
+
+    const halfPoints: [number, number][] = [
+      [0, bottomY],
+      [maxHalf * 0.44, bottomY + 0.004],
+      [maxHalf * 0.78, bottomY + 0.04],
+      [maxHalf * (0.93 - 0.02 * cabin), bottomY + 0.17],
+      [maxHalf * (0.94 - 0.02 * cabin), beltY],
+      [maxHalf * (0.79 - 0.07 * cabin), shoulderY],
+      [maxHalf * (0.58 - 0.18 * cabin), roofEdgeY],
+      [maxHalf * (0.38 - 0.15 * cabin), topY - 0.018],
+      [0, topY],
+    ];
+    const mirrored: [number, number][] = [];
+    for (let i = halfPoints.length - 2; i > 0; i--) {
+      const point = halfPoints[i]!;
+      mirrored.push([-point[0], point[1]]);
+    }
+    return { z, points: [...halfPoints, ...mirrored] };
+  };
+
+  for (let i = 0; i < sectionTs.length; i++) {
+    const { z, points } = buildRing(sectionTs[i]!);
+    for (let j = 0; j < points.length; j++) {
+      const [x, y] = points[j]!;
+      positions.push(x, y, z);
+      uvs.push(j / (points.length - 1), i / (sectionTs.length - 1));
     }
   }
 
-  shape.quadraticCurveTo(spec.nose + 0.02, noseTop[1] * 0.45, spec.nose - 0.015, noseBottom);
-  shape.lineTo(spec.frontAxle + 0.54, noseBottom);
-  shape.quadraticCurveTo(spec.frontAxle + 0.57, 0.64, spec.frontAxle, 0.71);
-  shape.quadraticCurveTo(spec.frontAxle - 0.57, 0.64, spec.frontAxle - 0.57, noseBottom);
-  shape.lineTo(spec.rearAxle + 0.58, noseBottom);
-  shape.quadraticCurveTo(spec.rearAxle + 0.6, 0.64, spec.rearAxle, 0.71);
-  shape.quadraticCurveTo(spec.rearAxle - 0.6, 0.64, spec.rearAxle - 0.6, noseBottom);
-  shape.lineTo(spec.tail + 0.22, noseBottom);
-  shape.quadraticCurveTo(spec.tail + 0.04, 0.23, spec.tail + 0.06, 0.3);
-  shape.closePath();
-  return shape;
+  for (let i = 0; i < sectionTs.length - 1; i++) {
+    const current = i * ringSize;
+    const next = (i + 1) * ringSize;
+    for (let j = 0; j < ringSize; j++) {
+      const jn = (j + 1) % ringSize;
+      const a = current + j;
+      const b = current + jn;
+      const c = next + jn;
+      const d = next + j;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  const tailCenter = positions.length / 3;
+  const tailRing = buildRing(0);
+  const tailMidY = (tailRing.points[0]![1] + tailRing.points[8]![1]) / 2;
+  positions.push(0, tailMidY, spec.tail);
+  uvs.push(0.5, 0);
+  for (let j = 0; j < ringSize; j++) {
+    const jn = (j + 1) % ringSize;
+    indices.push(tailCenter, jn, j);
+  }
+
+  const noseCenter = positions.length / 3;
+  const noseRing = buildRing(1);
+  const noseMidY = (noseRing.points[0]![1] + noseRing.points[8]![1]) / 2;
+  positions.push(0, noseMidY, spec.nose);
+  uvs.push(0.5, 1);
+  const noseStart = (sectionTs.length - 1) * ringSize;
+  for (let j = 0; j < ringSize; j++) {
+    const jn = (j + 1) % ringSize;
+    indices.push(noseCenter, noseStart + j, noseStart + jn);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * Upper glass canopy: windscreen, roof and rear screen lofted as one smooth
+ * dark shell over the body, with narrow sills for the side glazing.
+ */
+function makeCanopyGeometry(spec: ModelSpec, roofY: number): THREE.BufferGeometry {
+  const baseHalf = spec.bodyWidth / 2;
+  const stations = [-1.55, -1.18, -0.78, -0.32, 0.16, 0.58, 0.94];
+  const topFactors = [0.83, 0.96, 1, 1, 1, 0.95, 0.81];
+  const sillFactors = [0.61, 0.65, 0.67, 0.68, 0.67, 0.63, 0.56];
+  const widths = [0.86, 0.93, 0.97, 0.98, 0.96, 0.9, 0.72];
+  const roofWidths = [0.34, 0.41, 0.45, 0.45, 0.43, 0.37, 0.27];
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const ringSize = 7;
+
+  for (let i = 0; i < stations.length; i++) {
+    const z = stations[i]!;
+    const topY = roofY * topFactors[i]! + 0.016;
+    const sillY = roofY * sillFactors[i]!;
+    const sillHalf = baseHalf * widths[i]! + 0.012;
+    const roofHalf = baseHalf * roofWidths[i]!;
+    const points: [number, number][] = [
+      [-sillHalf, sillY],
+      [-sillHalf * 0.97, sillY + 0.035],
+      [-roofHalf, topY - 0.004],
+      [0, topY + 0.012],
+      [roofHalf, topY - 0.004],
+      [sillHalf * 0.97, sillY + 0.035],
+      [sillHalf, sillY],
+    ];
+    for (let j = 0; j < ringSize; j++) {
+      positions.push(points[j]![0], points[j]![1], z);
+      uvs.push(j / (ringSize - 1), i / (stations.length - 1));
+    }
+  }
+
+  for (let i = 0; i < stations.length - 1; i++) {
+    const current = i * ringSize;
+    const next = (i + 1) * ringSize;
+    for (let j = 0; j < ringSize - 1; j++) {
+      const a = current + j;
+      const b = current + j + 1;
+      const c = next + j + 1;
+      const d = next + j;
+      indices.push(a, d, c, a, c, b);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 function makeQuad(
@@ -855,23 +1038,22 @@ export class CarMesh {
   private build(primaryColor: string, accentColor: string): void {
     const spec = MODEL_SPECS[this.config.model] ?? MODEL_SPECS['supra-98'];
     const bodyWidth = spec.bodyWidth;
-    const bevelThickness = 0.075;
     this.style = this.config.model;
     this.front = spec.nose;
     this.rear = spec.tail;
-    this.bodyHalfWidth = bodyWidth / 2 + bevelThickness;
-    this.trackWidth = spec.trackWidth;
+    this.bodyHalfWidth = bodyWidth / 2 + 0.06;
+    this.trackWidth = spec.trackWidth + 0.03;
 
     const bodyMat = this.material(
       new THREE.MeshPhysicalMaterial({
         color: primaryColor,
-        metalness: 0.65,
-        roughness: 0.22,
+        metalness: 0.72,
+        roughness: 0.18,
         clearcoat: 1,
-        clearcoatRoughness: 0.1,
-        envMapIntensity: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.35,
         emissive: primaryColor,
-        emissiveIntensity: 0.12,
+        emissiveIntensity: 0.05,
       }),
     );
     this.bodyMaterial = bodyMat;
@@ -879,24 +1061,21 @@ export class CarMesh {
     const carbonMat = this.material(
       new THREE.MeshPhysicalMaterial({
         color: '#080a0f',
-        metalness: 0.78,
-        roughness: 0.32,
-        clearcoat: 0.55,
-        clearcoatRoughness: 0.28,
-        envMapIntensity: 1.05,
+        metalness: 0.82,
+        roughness: 0.28,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.22,
+        envMapIntensity: 1.35,
       }),
     );
     const glassMat = this.material(
       new THREE.MeshPhysicalMaterial({
-        color: '#010508',
-        metalness: 0.0,
-        roughness: 0.88,
-        clearcoat: 0,
-        clearcoatRoughness: 0.2,
-        envMapIntensity: 0.04,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
+        color: '#03070b',
+        metalness: 0.28,
+        roughness: 0.055,
+        clearcoat: 1,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 2.25,
         side: THREE.DoubleSide,
       }),
     );
@@ -947,21 +1126,8 @@ export class CarMesh {
     this.glowTexture = glowTexture;
     this.textures.push(glowTexture);
 
-    // ---- Extruded streamlined body ------------------------------
-    const profile = makeBodyProfile(spec);
-    const bodyGeometry = this.track(
-      new THREE.ExtrudeGeometry(profile, {
-        depth: bodyWidth,
-        bevelEnabled: true,
-        bevelThickness,
-        bevelSize: 0.06,
-        bevelSegments: 4,
-        curveSegments: 18,
-        steps: 1,
-      }),
-    );
-    bodyGeometry.translate(0, 0, -bodyWidth / 2);
-    bodyGeometry.rotateY(-Math.PI / 2);
+    // ---- 12-station lofted body ---------------------------------
+    const bodyGeometry = this.track(makeLoftedBodyGeometry(spec));
     const body = new THREE.Mesh(bodyGeometry, bodyMat);
     this.bodyGroup.add(body);
 
@@ -986,75 +1152,8 @@ export class CarMesh {
       this.addBox(0.035, 0.16, 0.4, x, 0.14, tail + 0.2, carbonMat);
     }
 
-    // ---- Glass ---------------------------------------------------
-    // Window heights follow each silhouette's roof height so the low NSX and
-    // the tall M3 greenhouse do not inherit a one-size-fits-all canopy.
-    const belt = roofY * 0.67;
-    const canopyTop = roofY * 0.93;
-    const sideWindowGeometry = this.track(
-      makeQuad([
-        new THREE.Vector3(0, belt, -1.06),
-        new THREE.Vector3(0, canopyTop, -0.86),
-        new THREE.Vector3(0, canopyTop + 0.01, 0.22),
-        new THREE.Vector3(0, belt - 0.01, 0.54),
-      ]),
-    );
-    for (const side of [-1, 1]) {
-      const window = new THREE.Mesh(sideWindowGeometry, glassMat);
-      window.position.x = side * (this.bodyHalfWidth + 0.03);
-      this.bodyGroup.add(window);
-    }
-
-    const windshield = new THREE.Mesh(
-      this.track(
-        makeQuad([
-          new THREE.Vector3(-0.7, roofY * 0.81, 0.58),
-          new THREE.Vector3(0.7, roofY * 0.81, 0.58),
-          new THREE.Vector3(0.55, roofY * 0.99, 0.06),
-          new THREE.Vector3(-0.55, roofY * 0.99, 0.06),
-        ]),
-      ),
-      glassMat,
-    );
-    this.bodyGroup.add(windshield);
-
-    const roofGlass = new THREE.Mesh(
-      this.track(
-        makeQuad([
-          new THREE.Vector3(-0.52, roofY * 0.91, -0.96),
-          new THREE.Vector3(0.52, roofY * 0.91, -0.96),
-          new THREE.Vector3(0.54, roofY * 0.985, -0.05),
-          new THREE.Vector3(-0.54, roofY * 0.985, -0.05),
-        ]),
-      ),
-      spec.roofBlack ? carbonMat : glassMat,
-    );
-    this.bodyGroup.add(roofGlass);
-
-    const rearWindow = new THREE.Mesh(
-      this.track(
-        makeQuad([
-          new THREE.Vector3(-0.53, roofY * 0.9, -1.16),
-          new THREE.Vector3(0.53, roofY * 0.9, -1.16),
-          new THREE.Vector3(0.45, roofY * 0.78, -1.76),
-          new THREE.Vector3(-0.45, roofY * 0.78, -1.76),
-        ]),
-      ),
-      glassMat,
-    );
-    this.bodyGroup.add(rearWindow);
-
-    if (spec.roofBlack) {
-      this.addBox(
-        halfWidth * 1.52,
-        0.025,
-        1.5,
-        0,
-        roofY * 0.995,
-        -0.45,
-        carbonMat,
-      );
-    }
+    // ---- Lofted glass canopy + A/B/C pillars ---------------------
+    this.buildCanopy(spec, roofY, glassMat, carbonMat);
 
     // ---- Wipers + bonnet louvres --------------------------------
     if (this.detail === 'full') {
@@ -1118,7 +1217,29 @@ export class CarMesh {
       const glow = new THREE.Mesh(this.track(new THREE.PlaneGeometry(0.85, 0.3)), glowMat);
       glow.position.set(side * 0.55, 0.6, front - 0.1);
       this.bodyGroup.add(glow);
+
+      // Fine LED DRL underline beneath each main lamp.
+      this.addBox(0.44, 0.012, 0.02, side * 0.55, 0.548, front - 0.095, headlightMat);
     }
+
+    // ---- Black honeycomb grille ---------------------------------
+    const honeycombTexture = makeHoneycombTexture();
+    this.textures.push(honeycombTexture);
+    const grilleMaterial = this.material(
+      new THREE.MeshBasicMaterial({
+        map: honeycombTexture,
+        color: '#7e8995',
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.addBox(1.3, 0.23, 0.04, 0, 0.355, front + 0.002, carbonMat);
+    const grille = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(1.18, 0.18)),
+      grilleMaterial,
+    );
+    grille.position.set(0, 0.355, front + 0.025);
+    this.bodyGroup.add(grille);
 
     this.buildFrontSignature(front, carbonMat, accentMat, headlightMat, bodyMat);
 
@@ -1196,6 +1317,37 @@ export class CarMesh {
     this.addWheel(-this.trackWidth, axleRear, tireMat, rimMat, caliperMat, discMat, false);
     this.addWheel(this.trackWidth, axleRear, tireMat, rimMat, caliperMat, discMat, false);
 
+    // Widebody arch lips wrap the exposed tyres and break up the side surface.
+    const wheelWellMaterial = this.material(
+      new THREE.MeshStandardMaterial({
+        color: '#040609',
+        roughness: 0.94,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
+      }),
+    );
+    for (const side of [-1, 1] as const) {
+      for (const axle of [axleFront, axleRear]) {
+        const well = new THREE.Mesh(
+          this.track(new THREE.CircleGeometry(0.43, 24)),
+          wheelWellMaterial,
+        );
+        well.position.set(side * (this.bodyHalfWidth + 0.01), 0.37, axle);
+        well.rotation.y = side * Math.PI * 0.5;
+        this.bodyGroup.add(well);
+
+        const fender = new THREE.Mesh(
+          this.track(
+            new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+          ),
+          bodyMat,
+        );
+        fender.scale.set(0.17, 0.29, 0.64);
+        fender.position.set(side * (this.bodyHalfWidth - 0.02), 0.455, axle);
+        this.bodyGroup.add(fender);
+      }
+    }
+
     // ---- Underglow ------------------------------------------------
     this.underglowMaterial = this.material(
       new THREE.MeshBasicMaterial({
@@ -1225,6 +1377,58 @@ export class CarMesh {
     this.addExhaustFlames(accentColor);
   }
 
+  private buildCanopy(
+    spec: ModelSpec,
+    roofY: number,
+    glass: THREE.Material,
+    carbon: THREE.Material,
+  ): void {
+    const canopy = new THREE.Mesh(this.track(makeCanopyGeometry(spec, roofY)), glass);
+    this.bodyGroup.add(canopy);
+
+    const baseHalf = spec.bodyWidth / 2;
+    for (const side of [-1, 1] as const) {
+      this.addPillarRod(
+        new THREE.Vector3(side * baseHalf * 0.8, roofY * 0.6, 0.92),
+        new THREE.Vector3(side * baseHalf * 0.38, roofY * 0.95, 0.18),
+        0.032,
+        carbon,
+      );
+      this.addPillarRod(
+        new THREE.Vector3(side * baseHalf * 0.92, roofY * 0.62, 0.2),
+        new THREE.Vector3(side * baseHalf * 0.4, roofY * 0.93, -0.35),
+        0.03,
+        carbon,
+      );
+      this.addPillarRod(
+        new THREE.Vector3(side * baseHalf * 0.88, roofY * 0.61, -0.62),
+        new THREE.Vector3(side * baseHalf * 0.4, roofY * 0.9, -1.24),
+        0.034,
+        carbon,
+      );
+    }
+    this.addBox(baseHalf * 0.86, 0.032, 0.05, 0, roofY * 0.962, 0.2, carbon);
+    this.addBox(baseHalf * 0.72, 0.03, 0.045, 0, roofY * 0.91, -1.22, carbon);
+  }
+
+  private addPillarRod(
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    radius: number,
+    material: THREE.Material,
+  ): void {
+    const direction = new THREE.Vector3().subVectors(b, a);
+    const length = direction.length();
+    if (length <= 1e-5) return;
+    const rod = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(radius, radius, length, 6)),
+      material,
+    );
+    rod.position.copy(a).add(b).multiplyScalar(0.5);
+    rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    this.bodyGroup.add(rod);
+  }
+
   private buildHeadlightBeams(front: number): void {
     const group = new THREE.Group();
     const beamTexture = makeHeadlightBeamTexture();
@@ -1233,9 +1437,9 @@ export class CarMesh {
     const beamMaterial = this.material(
       new THREE.MeshBasicMaterial({
         map: beamTexture,
-        color: '#eefaff',
+        color: '#eaf8ff',
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.8,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -1258,11 +1462,11 @@ export class CarMesh {
       }),
     );
 
-    // Head lamps sit at y≈0.57; the shafts fall ≈6.2° to the road over 4.9 m.
-    const mountY = 0.565;
-    const length = 4.9;
-    const endY = 0.035;
+    // Lamps sit at y≈0.52; shafts fall exactly 7° to the asphalt.
+    const mountY = 0.52;
+    const endY = 0.02;
     const drop = mountY - endY;
+    const length = drop / Math.tan((7 * Math.PI) / 180);
 
     const makeBeamPlane = (
       nearHalfX: number,
@@ -1288,8 +1492,8 @@ export class CarMesh {
       return this.track(geometry);
     };
 
-    const horizontalGeometry = makeBeamPlane(0.04, 0.5, 0, 0, false);
-    const verticalGeometry = makeBeamPlane(0, 0, 0.02, 0.16, true);
+    const horizontalGeometry = makeBeamPlane(0.035, 0.42, 0, 0, false);
+    const verticalGeometry = makeBeamPlane(0, 0, 0.015, 0.13, true);
     for (const side of [-1, 1]) {
       const mount = new THREE.Group();
       mount.position.set(side * 0.55, mountY, front - 0.06);
@@ -1636,7 +1840,12 @@ export class CarMesh {
     const tail = this.rear;
     const addSupports = (width: number, y: number, z: number, height: number): void => {
       for (const side of [-1, 1]) {
-        this.addBox(0.055, height, 0.13, side * (width / 2 - 0.23), y - height / 2, z, carbon);
+        const x = side * (width / 2 - 0.23);
+        // Two slim plates with an open gap read as a hollow GT support.
+        this.addBox(0.026, height, 0.105, x, y - height / 2, z - 0.075, carbon);
+        this.addBox(0.026, height, 0.105, x, y - height / 2, z + 0.075, carbon);
+        this.addBox(0.034, 0.032, 0.21, x, y - 0.016, z, carbon);
+        this.addBox(0.034, 0.03, 0.2, x, y - height + 0.015, z, carbon);
       }
     };
 
@@ -1847,9 +2056,10 @@ export class CarMesh {
       caliper.position.set(outward * 0.135, -0.07, 0.09);
       steerGroup.add(caliper);
     } else {
-      // Open tread + sidewall rings expose the metal rim and red caliper.
+      // Open tread + sidewall rings expose the deep-dish barrel, brake disc
+      // and coloured caliper.
       const tread = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(this.wheelRadius, this.wheelRadius, 0.32, 26, 1, true)),
+        this.track(new THREE.CylinderGeometry(this.wheelRadius, this.wheelRadius, 0.34, 26, 1, true)),
         tireMaterial,
       );
       tread.rotation.z = Math.PI / 2;
@@ -1860,24 +2070,39 @@ export class CarMesh {
           tireMaterial,
         );
         sidewall.rotation.y = Math.PI / 2;
-        sidewall.position.x = sideSign * 0.15;
+        sidewall.position.x = sideSign * 0.16;
         spinGroup.add(sidewall);
       }
 
+      const barrel = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(0.215, 0.215, 0.21, 24, 1, true)),
+        this.material(
+          new THREE.MeshStandardMaterial({
+            color: '#222a34',
+            metalness: 0.85,
+            roughness: 0.42,
+            side: THREE.DoubleSide,
+          }),
+        ),
+      );
+      barrel.rotation.z = Math.PI / 2;
+      barrel.position.x = outward * 0.06;
+      spinGroup.add(barrel);
+
       const rimRing = new THREE.Mesh(
-        this.track(new THREE.TorusGeometry(0.225, 0.026, 6, 24)),
+        this.track(new THREE.TorusGeometry(0.242, 0.028, 6, 24)),
         rimMaterial,
       );
       rimRing.rotation.y = Math.PI / 2;
-      rimRing.position.x = outward * 0.165;
+      rimRing.position.x = outward * 0.195;
       spinGroup.add(rimRing);
 
       const accentRing = new THREE.Mesh(
-        this.track(new THREE.TorusGeometry(0.207, 0.011, 6, 24)),
+        this.track(new THREE.TorusGeometry(0.216, 0.011, 6, 24)),
         this.accentMaterial,
       );
       accentRing.rotation.y = Math.PI / 2;
-      accentRing.position.x = outward * 0.178;
+      accentRing.position.x = outward * 0.208;
       spinGroup.add(accentRing);
 
       if (this.wheelStyle === 'AERO_DISC') {
@@ -1886,7 +2111,7 @@ export class CarMesh {
           rimMaterial,
         );
         aeroDisc.rotation.z = Math.PI / 2;
-        aeroDisc.position.x = outward * 0.17;
+        aeroDisc.position.x = outward * 0.16;
         spinGroup.add(aeroDisc);
         const aeroLip = new THREE.Mesh(
           this.track(new THREE.TorusGeometry(0.18, 0.012, 6, 24)),
@@ -1906,7 +2131,7 @@ export class CarMesh {
         }
       } else {
         const spokeCount = this.wheelStyle === 'SPOKE_5' ? 5 : 10;
-        const spokeGeometry = new THREE.BoxGeometry(0.023, 0.36, 0.026);
+        const spokeGeometry = new THREE.BoxGeometry(0.023, 0.34, 0.026);
         this.geometries.push(spokeGeometry);
         for (let i = 0; i < spokeCount; i++) {
           const pivot = new THREE.Group();
@@ -1914,7 +2139,7 @@ export class CarMesh {
           const spoke = new THREE.Mesh(spokeGeometry, rimMaterial);
           spoke.position.set(0, 0.06, 0);
           pivot.add(spoke);
-          pivot.position.x = outward * 0.172;
+          pivot.position.x = outward * 0.105;
           spinGroup.add(pivot);
         }
       }
@@ -1923,7 +2148,7 @@ export class CarMesh {
         this.accentMaterial,
       );
       centerCap.rotation.z = Math.PI / 2;
-      centerCap.position.x = outward * 0.195;
+      centerCap.position.x = outward * 0.118;
       spinGroup.add(centerCap);
 
       const brakeDisc = new THREE.Mesh(
@@ -1931,21 +2156,22 @@ export class CarMesh {
         discMaterial,
       );
       brakeDisc.rotation.z = Math.PI / 2;
-      brakeDisc.position.x = outward * 0.06;
+      brakeDisc.position.x = outward * 0.02;
       spinGroup.add(brakeDisc);
 
       const hub = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(0.055, 0.055, 0.35, 10)),
+        this.track(new THREE.CylinderGeometry(0.055, 0.055, 0.3, 10)),
         rimMaterial,
       );
       hub.rotation.z = Math.PI / 2;
+      hub.position.x = outward * 0.05;
       spinGroup.add(hub);
 
       const caliper = new THREE.Mesh(
-        this.track(new THREE.BoxGeometry(0.055, 0.16, 0.1)),
+        this.track(new THREE.BoxGeometry(0.085, 0.18, 0.11)),
         caliperMaterial,
       );
-      caliper.position.set(outward * 0.14, -0.07, 0.1);
+      caliper.position.set(outward * 0.1, -0.07, 0.1);
       steerGroup.add(caliper);
     }
 
