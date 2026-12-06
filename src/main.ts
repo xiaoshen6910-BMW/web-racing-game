@@ -1868,7 +1868,7 @@ class GameApp {
     }
 
     this.accumulator = Math.min(this.accumulator, 0.2);
-    this.trackView.update(this.elapsed);
+    this.trackView.update(this.elapsed, this.physics.position);
     this.weatherSystem.update(dt, this.physics.position);
     this.updateLightning(dt);
     this.race?.updateVisuals(dt);

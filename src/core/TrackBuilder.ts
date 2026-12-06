@@ -540,6 +540,31 @@ function makeDayWindowTexture(primary: boolean): THREE.CanvasTexture {
   return makeTexture(canvas);
 }
 
+function makeSakuraPetalTexture(): THREE.CanvasTexture {
+  const canvas = createCanvas(64);
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.translate(32, 32);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(0, 27);
+  ctx.bezierCurveTo(21, 17, 24, -15, 0, -27);
+  ctx.bezierCurveTo(-24, -15, -21, 17, 0, 27);
+  ctx.closePath();
+  ctx.fill();
+  // Classic sakura petal notch at the tip.
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath();
+  ctx.arc(0, -27, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalCompositeOperation = 'source-over';
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
 function makeBoostTexture(): THREE.CanvasTexture {
   const canvas = createCanvas(256, 256);
   const ctx = canvas.getContext('2d')!;
@@ -1059,6 +1084,20 @@ export class TrackView {
   private readonly terrainShoulders: THREE.Mesh[] = [];
   private readonly harborLandTopY = GROUND_Y + 6;
   private readonly harborShoreX = 0;
+  private sakuraPetals: THREE.InstancedMesh | null = null;
+  private readonly petalDummy = new THREE.Object3D();
+  private readonly sakuraPetalData: {
+    baseX: number;
+    baseZ: number;
+    span: number;
+    offset: number;
+    fall: number;
+    swayAmp: number;
+    swaySpeed: number;
+    spinSpeed: number;
+    phase: number;
+    size: number;
+  }[] = [];
   private daylightKerbs: THREE.Mesh[] = [];
   private neonKerbs: THREE.Mesh[] = [];
   private edgeLineMaterial: THREE.MeshBasicMaterial | null = null;
@@ -2366,61 +2405,130 @@ export class TrackView {
 
     if (sakura) {
       const maxTrees = 360;
+      const sakuraClearance = 12.0;
       const trunkMaterial = this.adoptMaterial(
-        new THREE.MeshStandardMaterial({ color: '#3d2b26', roughness: 0.9 }),
+        new THREE.MeshStandardMaterial({ color: '#2e1b28', roughness: 0.94, metalness: 0.02 }),
+      );
+      const branchMaterial = this.adoptMaterial(
+        new THREE.MeshStandardMaterial({ color: '#3a2432', roughness: 0.92, metalness: 0.02 }),
       );
       const blossomMaterial = this.adoptMaterial(
-        new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0.01 }),
+        new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          roughness: 0.78,
+          metalness: 0.01,
+          flatShading: true,
+        }),
       );
       const trunks = new THREE.InstancedMesh(
-        new THREE.CylinderGeometry(0.18, 0.4, 1, 6),
+        new THREE.CylinderGeometry(0.16, 0.4, 1, 7),
         trunkMaterial,
         maxTrees,
+      );
+      const branches = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.055, 0.145, 1, 6),
+        branchMaterial,
+        maxTrees * 4,
       );
       const canopies = new THREE.InstancedMesh(
         new THREE.IcosahedronGeometry(1, 1),
         blossomMaterial,
-        maxTrees * 3,
+        maxTrees * 12,
       );
-      const dummy = new THREE.Object3D();
+      const trunkDummy = new THREE.Object3D();
+      const branchDummy = new THREE.Object3D();
+      const canopyDummy = new THREE.Object3D();
+      const up = new THREE.Vector3(0, 1, 0);
+      const branchTips: THREE.Vector3[] = [];
+      const deepPink = new THREE.Color('#f43f5e');
+      const warmPink = new THREE.Color('#ff758f');
+      const softPink = new THREE.Color('#ffb7c5');
+      const palePink = new THREE.Color('#ffe4ec');
       const blossomColor = new THREE.Color();
       let placed = 0;
+      let branchIndex = 0;
+      let canopyIndex = 0;
+
       const placeSakura = (x: number, z: number, baseY: number): void => {
         if (placed >= maxTrees) return;
-        const height = 5 + rand() * 4.5;
-        const radius = 1.55 + rand() * 1.15;
-        dummy.position.set(x, baseY + height * 0.36, z);
-        dummy.rotation.set(0, rand() * Math.PI, 0);
-        dummy.scale.set(0.92, height * 0.72, 0.92);
-        dummy.updateMatrix();
-        trunks.setMatrixAt(placed, dummy.matrix);
+        const trunkHeight = 4.0 + rand() * 1.5;
+        trunkDummy.position.set(x, baseY + trunkHeight / 2, z);
+        trunkDummy.rotation.set((rand() - 0.5) * 0.08, rand() * Math.PI, (rand() - 0.5) * 0.08);
+        trunkDummy.scale.set(1, trunkHeight, 1);
+        trunkDummy.updateMatrix();
+        trunks.setMatrixAt(placed, trunkDummy.matrix);
 
-        blossomColor.setHSL(
-          0.925 + rand() * 0.025,
-          0.42 + rand() * 0.14,
-          0.58 + rand() * 0.12,
-        );
-        const lobes: [number, number, number, number][] = [
-          [0, 0.8, 0, 1],
-          [0.58, 0.92, 0.26, 0.66],
-          [-0.48, 0.88, -0.35, 0.7],
-        ];
-        for (let lobe = 0; lobe < lobes.length; lobe++) {
-          const [ox, oy, oz, scaleFactor] = lobes[lobe]!;
-          dummy.position.set(
-            x + ox * radius,
-            baseY + height * oy,
-            z + oz * radius,
+        branchTips.length = 0;
+        const branchCount = 3 + Math.floor(rand() * 2);
+        for (let branch = 0; branch < branchCount; branch++) {
+          const angle =
+            (branch / branchCount) * Math.PI * 2 + (rand() - 0.5) * 0.85;
+          const direction = new THREE.Vector3(
+            Math.cos(angle),
+            0.65 + rand() * 0.55,
+            Math.sin(angle),
+          ).normalize();
+          const start = new THREE.Vector3(
+            x,
+            baseY + trunkHeight * (0.44 + rand() * 0.2),
+            z,
           );
-          dummy.rotation.set(0, rand() * Math.PI, 0);
-          dummy.scale.set(
-            radius * scaleFactor,
-            radius * scaleFactor * 0.62,
-            radius * scaleFactor,
+          const length = 2.5 + rand() * 1.8;
+          const tip = start.clone().addScaledVector(direction, length);
+          branchDummy.position.copy(start).add(tip).multiplyScalar(0.5);
+          branchDummy.quaternion.setFromUnitVectors(up, direction);
+          branchDummy.scale.set(0.9 + rand() * 0.3, length, 0.9 + rand() * 0.3);
+          branchDummy.updateMatrix();
+          branches.setMatrixAt(branchIndex++, branchDummy.matrix);
+          branchTips.push(tip);
+        }
+
+        const topCenter = new THREE.Vector3(x, baseY + trunkHeight + 0.65, z);
+        const clusterCount = 8 + Math.floor(rand() * 5);
+        for (let cluster = 0; cluster < clusterCount; cluster++) {
+          let source: THREE.Vector3;
+          if (cluster < branchTips.length) {
+            source = branchTips[cluster]!;
+          } else if (cluster < branchTips.length + 2) {
+            source = topCenter;
+          } else {
+            source = branchTips[Math.floor(rand() * branchTips.length)]!;
+          }
+          const size =
+            (cluster < branchTips.length ? 1.35 : 1.1) + rand() * 1.15;
+          const position = source.clone().add(
+            new THREE.Vector3(
+              (rand() - 0.5) * 1.7,
+              0.2 + rand() * 1.25,
+              (rand() - 0.5) * 1.7,
+            ),
           );
-          dummy.updateMatrix();
-          canopies.setMatrixAt(placed * 3 + lobe, dummy.matrix);
-          canopies.setColorAt(placed * 3 + lobe, blossomColor);
+          canopyDummy.position.copy(position);
+          canopyDummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+          canopyDummy.scale.set(
+            size * (0.95 + rand() * 0.2),
+            size * (0.5 + rand() * 0.09),
+            size * (0.95 + rand() * 0.2),
+          );
+          canopyDummy.updateMatrix();
+          canopies.setMatrixAt(canopyIndex, canopyDummy.matrix);
+
+          const radial = Math.hypot(position.x - x, position.z - z);
+          const vertical = (position.y - baseY) / (trunkHeight + 3.5);
+          const light = THREE.MathUtils.clamp(
+            (radial / 5.5) * 0.68 + vertical * 0.48 + (rand() - 0.5) * 0.12,
+            0,
+            1,
+          );
+          if (light < 0.34) {
+            blossomColor.copy(deepPink).lerp(warmPink, light / 0.34);
+          } else if (light < 0.67) {
+            blossomColor.copy(warmPink).lerp(softPink, (light - 0.34) / 0.33);
+          } else {
+            blossomColor.copy(softPink).lerp(palePink, (light - 0.67) / 0.33);
+          }
+          canopies.setColorAt(canopyIndex, blossomColor);
+          canopyIndex++;
         }
         placed++;
       };
@@ -2432,24 +2540,28 @@ export class TrackView {
         const lateral = side * (this.path.halfWidth + 19 + rand() * 15);
         const x = frame.position.x + frame.right.x * lateral;
         const z = frame.position.z + frame.right.z * lateral;
-        if (!this.isSafePropLocation(x, z, 4.5)) continue;
+        if (!this.isSafePropLocation(x, z, sakuraClearance)) continue;
         const baseY = this.roadsideY(frame, lateral);
         placeSakura(x, z, baseY);
       }
       for (let attempt = 0; attempt < maxTrees * 8 && placed < maxTrees; attempt++) {
         const x = THREE.MathUtils.lerp(minX, maxX, rand());
         const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
-        if (!this.isSafePropLocation(x, z, 4.5)) continue;
+        if (!this.isSafePropLocation(x, z, sakuraClearance)) continue;
         placeSakura(x, z, GROUND_Y);
       }
       trunks.name = 'sakura-trunks';
+      branches.name = 'sakura-branches';
       canopies.name = 'sakura-canopies';
       trunks.count = placed;
-      canopies.count = placed * 3;
+      branches.count = branchIndex;
+      canopies.count = canopyIndex;
       trunks.instanceMatrix.needsUpdate = true;
+      branches.instanceMatrix.needsUpdate = true;
       canopies.instanceMatrix.needsUpdate = true;
       if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-      this.group.add(trunks, canopies);
+      this.group.add(trunks, branches, canopies);
+      this.buildSakuraPetals(rand);
     }
 
     if (scenery === 'mountain') {
@@ -2672,6 +2784,88 @@ export class TrackView {
       if (fronds.instanceColor) fronds.instanceColor.needsUpdate = true;
       this.group.add(palmTrunks, fronds);
     }
+  }
+
+  /**
+   * Lightweight Suzuka-only petal field. Each petal is a tiny pentagonal face
+   * that slowly rotates and sways while falling; one InstancedMesh keeps it at
+   * a single draw call.
+   */
+  private buildSakuraPetals(rand: () => number): void {
+    this.sakuraPetalData.length = 0;
+    const count = 420;
+    const geometry = new THREE.PlaneGeometry(0.17, 0.26);
+    const texture = this.adoptTexture(makeSakuraPetalTexture());
+    const material = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({
+        map: texture,
+        color: '#ffffff',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.9,
+        alphaTest: 0.08,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    const petals = new THREE.InstancedMesh(geometry, material, count);
+    petals.name = 'sakura-petals';
+    petals.frustumCulled = false;
+    petals.renderOrder = 2;
+    petals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const color = new THREE.Color();
+    const palette = ['#ffe4ec', '#ffb7c5', '#ff758f', '#f43f5e'];
+    for (let i = 0; i < count; i++) {
+      this.sakuraPetalData.push({
+        baseX: (rand() * 2 - 1) * 48,
+        baseZ: (rand() * 2 - 1) * 55,
+        span: 4.5 + rand() * 6.5,
+        offset: rand() * 11,
+        fall: 0.3 + rand() * 0.55,
+        swayAmp: 0.35 + rand() * 1.4,
+        swaySpeed: 0.35 + rand() * 0.9,
+        spinSpeed: 0.3 + rand() * 1.1,
+        phase: rand() * Math.PI * 2,
+        size: 1.0 + rand() * 1.0,
+      });
+      color.set(palette[Math.floor(rand() * palette.length)]!);
+      petals.setColorAt(i, color);
+    }
+    if (petals.instanceColor) petals.instanceColor.needsUpdate = true;
+    this.sakuraPetals = petals;
+    this.updateSakuraPetals(0);
+    this.group.add(petals);
+  }
+
+  private updateSakuraPetals(time: number, focus?: THREE.Vector3): void {
+    const petals = this.sakuraPetals;
+    if (!petals) return;
+    const origin = focus ?? this.path.frames[0]!.position;
+    for (let i = 0; i < this.sakuraPetalData.length; i++) {
+      const petal = this.sakuraPetalData[i]!;
+      const fall = (time * petal.fall + petal.offset) % petal.span;
+      const x =
+        origin.x +
+        petal.baseX +
+        Math.sin(time * petal.swaySpeed + petal.phase) * petal.swayAmp;
+      const z =
+        origin.z +
+        petal.baseZ +
+        Math.cos(time * petal.swaySpeed * 0.82 + petal.phase) *
+          petal.swayAmp *
+          0.7;
+      const y = origin.y + 0.8 + (petal.span - fall);
+      this.petalDummy.position.set(x, y, z);
+      this.petalDummy.rotation.set(
+        time * petal.spinSpeed + petal.phase,
+        time * petal.spinSpeed * 0.62,
+        time * petal.spinSpeed * 0.37,
+      );
+      this.petalDummy.scale.set(petal.size, petal.size * 0.72, petal.size);
+      this.petalDummy.updateMatrix();
+      petals.setMatrixAt(i, this.petalDummy.matrix);
+    }
+    petals.instanceMatrix.needsUpdate = true;
   }
 
   private buildCity(): void {
@@ -3438,12 +3632,13 @@ export class TrackView {
   }
 
   /** Gentle pulse animation for boost pads. */
-  update(time: number): void {
+  update(time: number, focus?: THREE.Vector3): void {
     for (let i = 0; i < this.boostPads.length; i++) {
       const pad = this.boostPads[i]!;
       const material = pad.mesh.material as THREE.MeshBasicMaterial;
       material.opacity = 0.62 + Math.sin(time * 4.2 + i * 1.7) * 0.28;
     }
+    this.updateSakuraPetals(time, focus);
   }
 
   /**
@@ -3457,6 +3652,7 @@ export class TrackView {
     terrainRoadSamples: number;
     terrainOverRoadRays: number;
     treeOnRoad: number;
+    sakuraCanopyOnRoad: number;
     palmOnRoad: number;
     palmInSea: number;
     buildingOnRoad: number;
@@ -3481,6 +3677,7 @@ export class TrackView {
       terrainRoadSamples: 0,
       terrainOverRoadRays: 0,
       treeOnRoad: 0,
+      sakuraCanopyOnRoad: 0,
       palmOnRoad: 0,
       palmInSea: 0,
       buildingOnRoad: 0,
@@ -3522,10 +3719,31 @@ export class TrackView {
       }
     };
 
-    for (const name of ['conifer-trunks', 'sakura-trunks']) {
-      iterate(name, (position) => {
-        if (!this.isSafePropLocation(position.x, position.z, 4.5)) result.treeOnRoad++;
-      });
+    iterate('conifer-trunks', (position) => {
+      if (!this.isSafePropLocation(position.x, position.z, 4.5)) result.treeOnRoad++;
+    });
+    iterate('sakura-trunks', (position) => {
+      if (!this.isSafePropLocation(position.x, position.z, 12.0)) result.treeOnRoad++;
+    });
+    const canopyObject = this.group.getObjectByName('sakura-canopies');
+    if (canopyObject instanceof THREE.InstancedMesh) {
+      canopyObject.geometry.computeBoundingBox();
+      const bounds = canopyObject.geometry.boundingBox;
+      if (bounds) {
+        const ex = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x));
+        const ez = Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z));
+        for (let i = 0; i < canopyObject.count; i++) {
+          canopyObject.getMatrixAt(i, matrix);
+          matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+          const radius = Math.max(
+            ex * Math.abs(dummy.scale.x),
+            ez * Math.abs(dummy.scale.z),
+          );
+          if (!this.isSafePropLocation(dummy.position.x, dummy.position.z, radius + 0.5)) {
+            result.sakuraCanopyOnRoad++;
+          }
+        }
+      }
     }
     iterate('palm-trunks', (position) => {
       if (!this.isSafePropLocation(position.x, position.z, 4.5)) result.palmOnRoad++;
