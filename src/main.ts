@@ -29,6 +29,8 @@ import { VehiclePhysics } from './core/Physics';
 import { CameraRig } from './core/CameraRig';
 import { InputManager } from './core/InputManager';
 import { RaceManager } from './core/RaceManager';
+import { RaceStarter } from './core/RaceStarter';
+import { CelebrationSystem } from './core/CelebrationSystem';
 import { SparkParticles } from './core/SparkParticles';
 import { WeatherSystem } from './core/WeatherSystem';
 import { DailyBountyManager } from './core/DailyBountyManager';
@@ -191,6 +193,9 @@ class GameApp {
   private readonly modeRulesTitleEl = mustGet('mode-rules-title');
   private readonly modeRulesTextEl = mustGet('mode-rules-text');
   private readonly sparkSystem = new SparkParticles();
+  private readonly celebration = new CelebrationSystem(this.scene);
+  private raceStarter: RaceStarter | null = null;
+  private victoryCelebrated = false;
   private readonly weatherSystem = new WeatherSystem();
   private readonly dailyManager = new DailyBountyManager(this.save);
   private readonly dailyModal = mustGet('daily-modal');
@@ -1674,6 +1679,10 @@ class GameApp {
     this.hud.hidePause();
     this.closeGarage();
     this.clearResultsTimer();
+    this.disposeRaceStarter();
+    this.victoryCelebrated = false;
+    this.celebration.reset();
+    this.trackView.resetCrowdCelebration();
     if (this.selectedMode === 'CHAMPIONSHIP') this.syncChampionshipTrack();
     const appEl = document.getElementById('app');
     if (appEl) appEl.scrollTop = 0;
@@ -1688,6 +1697,25 @@ class GameApp {
     this.state = 'COUNTDOWN';
     this.cameraRig.snapTo(this.physics.position, this.physics.heading);
     this.audio.setRacing(true);
+
+    if (
+      this.selectedMode === 'AI_RACE' ||
+      this.selectedMode === 'ELIMINATION' ||
+      this.selectedMode === 'CHAMPIONSHIP'
+    ) {
+      this.raceStarter = new RaceStarter(
+        this.scene,
+        this.trackView,
+        this.trackConfig.neonColor,
+      );
+      this.raceStarter.play();
+    }
+  }
+
+  private disposeRaceStarter(): void {
+    this.raceStarter?.dispose();
+    this.raceStarter = null;
+    this.cameraRig.setLaunchCeremony(0);
   }
 
   private ensureRace(): RaceManager {
@@ -1745,7 +1773,19 @@ class GameApp {
     this.state = 'FINISHED';
     this.paused = false;
     this.hud.hidePause();
+    this.disposeRaceStarter();
     this.audio.setRacing(false);
+    this.audio.setCrowd(0, 0);
+
+    const victory = this.isVictoryResult(result);
+    if (victory && !this.victoryCelebrated) {
+      this.victoryCelebrated = true;
+      this.trackView.triggerCrowdCelebration();
+      this.celebration.trigger(this.trackView.getCelebrationPoints());
+      this.audio.playVictoryCelebration();
+    } else if (!victory) {
+      this.celebration.reset();
+    }
 
     const stats = this.race?.getDailyStats();
     if (stats) {
@@ -1780,7 +1820,14 @@ class GameApp {
       this.finishCinematicEl.classList.add('is-hidden');
       this.hud.showResults(result, result.isNewBestLap);
       this.refreshDailyBadge();
-    }, 1900);
+    }, victory ? 2800 : 1900);
+  }
+
+  private isVictoryResult(result: RaceResult): boolean {
+    if (result.eliminated || result.caught) return false;
+    if (result.mode === 'DRIFT_ATTACK') return result.driftMedal === 'GOLD';
+    if (result.mode === 'TIME_TRIAL') return result.isNewBestLap;
+    return result.position === 1;
   }
 
   private refreshDailyBadge(): void {
@@ -1803,6 +1850,11 @@ class GameApp {
     this.paused = false;
     this.hud.hidePause();
     this.audio.setRacing(false);
+    this.audio.setCrowd(0, 0);
+    this.disposeRaceStarter();
+    this.victoryCelebrated = false;
+    this.celebration.reset();
+    this.trackView.resetCrowdCelebration();
     this.clearResultsTimer();
     this.closeGarage();
     this.hud.hide();
@@ -1868,11 +1920,27 @@ class GameApp {
     }
 
     this.accumulator = Math.min(this.accumulator, 0.2);
+    if (!this.paused && this.raceStarter) {
+      this.raceStarter.update(dt, this.race?.phase ?? 'IDLE');
+      if (this.raceStarter.done) {
+        this.raceStarter.dispose();
+        this.raceStarter = null;
+      }
+    }
+    if (this.raceStarter) {
+      this.cameraRig.setLaunchCeremony(
+        this.raceStarter.cameraWeight,
+        this.raceStarter.cameraFocusPoint,
+      );
+    } else {
+      this.cameraRig.setLaunchCeremony(0);
+    }
     this.trackView.update(this.elapsed, this.physics.position);
     this.weatherSystem.update(dt, this.physics.position);
     this.updateLightning(dt);
     this.race?.updateVisuals(dt);
     this.sparkSystem.update(dt);
+    this.celebration.update(dt);
     if (this.garagePreviewMesh) {
       this.garagePreviewAngle += dt * 0.42;
       this.garagePreviewMesh.setTransform(
@@ -2001,6 +2069,12 @@ class GameApp {
       this.selectedMode === 'HOT_PURSUIT' &&
         !this.paused &&
         (this.state === 'COUNTDOWN' || this.state === 'RACING'),
+    );
+    const crowdActive =
+      !this.paused && (this.state === 'COUNTDOWN' || this.state === 'RACING');
+    this.audio.setCrowd(
+      crowdActive ? this.trackView.crowdIntensity : 0,
+      crowdActive ? this.trackView.crowdProximityLevel : 0,
     );
   }
 

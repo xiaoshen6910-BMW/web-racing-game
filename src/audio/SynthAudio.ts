@@ -14,6 +14,10 @@ export interface EngineAudioState {
 
 const MUTE_STORAGE_KEY = 'neon-velocity-muted';
 
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
 export class SynthAudio {
   private context: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -29,7 +33,10 @@ export class SynthAudio {
   private roadGain: GainNode | null = null;
   private sirenGain: GainNode | null = null;
   private sirenActive = false;
+  private crowdGain: GainNode | null = null;
+  private crowdFilter: BiquadFilterNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
   private started = false;
   private racing = false;
   private muted = false;
@@ -88,6 +95,30 @@ export class SynthAudio {
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
     this.noiseBuffer = buffer;
+
+    // Pink noise bed for the stadium crowd (Paul Kellet filter).
+    const pinkLength = Math.floor(context.sampleRate * 4);
+    const pink = context.createBuffer(1, pinkLength, context.sampleRate);
+    const pinkData = pink.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let b6 = 0;
+    for (let i = 0; i < pinkLength; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.969 * b2 + white * 0.153852;
+      b3 = 0.8665 * b3 + white * 0.3104856;
+      b4 = 0.55 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.016898;
+      b6 = white * 0.5362;
+      pinkData[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6) * 0.11;
+    }
+    this.pinkNoiseBuffer = pink;
 
     // Engine: two detuned saws + one sub sine.
     const engineFilter = context.createBiquadFilter();
@@ -199,6 +230,37 @@ export class SynthAudio {
     sirenOsc.start();
     sirenLfo.start();
     this.sirenGain = sirenGain;
+
+    // Proximity-driven stadium crowd: pink noise through a movable band-pass.
+    const crowdFilter = context.createBiquadFilter();
+    crowdFilter.type = 'bandpass';
+    crowdFilter.frequency.value = 620;
+    crowdFilter.Q.value = 0.9;
+    const crowdGain = context.createGain();
+    crowdGain.gain.value = 0;
+    crowdFilter.connect(crowdGain);
+    crowdGain.connect(master);
+    const crowdNoise = context.createBufferSource();
+    crowdNoise.buffer = pink;
+    crowdNoise.loop = true;
+    crowdNoise.connect(crowdFilter);
+    crowdNoise.start();
+    this.crowdFilter = crowdFilter;
+    this.crowdGain = crowdGain;
+  }
+
+  setCrowd(intensity: number, proximity: number): void {
+    const context = this.context;
+    if (!context || !this.crowdGain || !this.crowdFilter) return;
+    const level =
+      clamp01(intensity) * (0.018 + clamp01(proximity) * 0.085);
+    const now = context.currentTime;
+    this.crowdGain.gain.setTargetAtTime(level, now, 0.22);
+    this.crowdFilter.frequency.setTargetAtTime(
+      440 + clamp01(proximity) * 1750,
+      now,
+      0.28,
+    );
   }
 
   setSiren(active: boolean): void {
@@ -376,6 +438,67 @@ export class SynthAudio {
       osc.start(start);
       osc.stop(start + 0.7);
     });
+  }
+
+  playVictoryCelebration(): void {
+    const context = this.context;
+    if (!context || !this.master || !this.started || !this.pinkNoiseBuffer) return;
+    const now = context.currentTime;
+
+    const crowd = context.createBufferSource();
+    crowd.buffer = this.pinkNoiseBuffer;
+    crowd.loop = true;
+    const crowdFilter = context.createBiquadFilter();
+    crowdFilter.type = 'bandpass';
+    crowdFilter.frequency.value = 980;
+    crowdFilter.Q.value = 0.55;
+    const crowdGain = context.createGain();
+    crowdGain.gain.setValueAtTime(0.0001, now);
+    crowdGain.gain.linearRampToValueAtTime(0.17, now + 0.12);
+    crowdGain.gain.linearRampToValueAtTime(0.14, now + 1.7);
+    crowdGain.gain.exponentialRampToValueAtTime(0.0001, now + 3.15);
+    crowd.connect(crowdFilter);
+    crowdFilter.connect(crowdGain);
+    crowdGain.connect(this.master);
+    crowd.start(now);
+    crowd.stop(now + 3.25);
+
+    const fanfareFilter = context.createBiquadFilter();
+    fanfareFilter.type = 'lowpass';
+    fanfareFilter.frequency.setValueAtTime(1800, now);
+    fanfareFilter.frequency.linearRampToValueAtTime(4800, now + 0.4);
+    fanfareFilter.Q.value = 0.8;
+    fanfareFilter.connect(this.master);
+
+    const playNote = (
+      frequency: number,
+      start: number,
+      duration: number,
+      peak: number,
+      type: OscillatorType,
+    ): void => {
+      const osc = context.createOscillator();
+      osc.type = type;
+      osc.frequency.value = frequency;
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(peak, start + 0.035);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(gain);
+      gain.connect(fanfareFilter);
+      osc.start(start);
+      osc.stop(start + duration + 0.03);
+    };
+
+    const chord = [261.63, 329.63, 392.0, 523.25];
+    chord.forEach((frequency, index) => {
+      playNote(frequency, now + 0.08 + index * 0.035, 2.45, 0.036, 'triangle');
+    });
+    const arpeggio = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    arpeggio.forEach((frequency, index) => {
+      playNote(frequency, now + 0.18 + index * 0.12, 1.25, 0.055, 'sawtooth');
+    });
+    playNote(261.63, now + 0.18, 2.6, 0.045, 'sine');
   }
 
   toggleMute(): boolean {

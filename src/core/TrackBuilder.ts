@@ -1098,6 +1098,33 @@ export class TrackView {
     phase: number;
     size: number;
   }[] = [];
+  private readonly grandstandCrowd: {
+    base: THREE.Vector3;
+    headBase: THREE.Vector3;
+    stickBase: THREE.Vector3;
+    phase: number;
+    column: number;
+    yaw: number;
+    standIndex: number;
+  }[] = [];
+  private readonly grandstandExcitement: number[] = [];
+  private readonly grandstandCenters: THREE.Vector3[] = [];
+  private readonly grandstandYaws: number[] = [];
+  private crowdBodies: THREE.InstancedMesh | null = null;
+  private crowdHeads: THREE.InstancedMesh | null = null;
+  private crowdSticks: THREE.InstancedMesh | null = null;
+  private crowdConfetti: THREE.Points | null = null;
+  private crowdLevel = 0;
+  private crowdProximity = 0;
+  private crowdLastTime = 0;
+  private crowdCelebrationUntil = 0;
+  private readonly confettiPositions = new Float32Array(300 * 3);
+  private readonly confettiVelocities = new Float32Array(300 * 3);
+  private readonly confettiLives = new Float32Array(300);
+  private readonly confettiColors = new Float32Array(300 * 3);
+  private confettiCursor = 0;
+  private confettiTimer = 0;
+  private readonly crowdDummy = new THREE.Object3D();
   private daylightKerbs: THREE.Mesh[] = [];
   private neonKerbs: THREE.Mesh[] = [];
   private edgeLineMaterial: THREE.MeshBasicMaterial | null = null;
@@ -3132,27 +3159,66 @@ export class TrackView {
         metalness: 0.06,
       }),
     );
-    const crowdMaterial = this.adoptMaterial(
+    const bodyMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.78,
+        metalness: 0.04,
+      }),
+    );
+    const headMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.82,
+        metalness: 0.02,
+      }),
+    );
+    const stickMaterial = this.adoptMaterial(
       new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
     );
     const tiers = new THREE.InstancedMesh(box, tierMaterial, placements.length * 5);
     const roofs = new THREE.InstancedMesh(box, roofMaterial, placements.length);
     const supports = new THREE.InstancedMesh(box, supportMaterial, placements.length * 2);
     const foundations = new THREE.InstancedMesh(box, foundationMaterial, placements.length);
-    const crowd = new THREE.InstancedMesh(box, crowdMaterial, placements.length * 5 * 7);
+    const fansPerTier = 14;
+    const fanCapacity = placements.length * 5 * fansPerTier;
+    const bodies = new THREE.InstancedMesh(box, bodyMaterial, fanCapacity);
+    const heads = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1, 1),
+      headMaterial,
+      fanCapacity,
+    );
+    const sticks = new THREE.InstancedMesh(box, stickMaterial, fanCapacity);
     tiers.name = 'grandstand-tiers';
     roofs.name = 'grandstand-roofs';
     supports.name = 'grandstand-supports';
     foundations.name = 'grandstand-foundations';
-    crowd.name = 'grandstand-crowd';
+    bodies.name = 'crowd-bodies';
+    heads.name = 'crowd-heads';
+    sticks.name = 'crowd-sticks';
+    bodies.frustumCulled = false;
+    heads.frustumCulled = false;
+    sticks.frustumCulled = false;
+    this.crowdBodies = bodies;
+    this.crowdHeads = heads;
+    this.crowdSticks = sticks;
+    this.grandstandCrowd.length = 0;
+    this.grandstandExcitement.length = 0;
+    this.grandstandCenters.length = 0;
     const dummy = new THREE.Object3D();
     const tierColor = new THREE.Color();
-    const crowdColor = new THREE.Color();
+    const bodyColor = new THREE.Color();
+    const skinColor = new THREE.Color();
+    const stickColor = new THREE.Color();
+    const skinTones = ['#e7b18e', '#d99a73', '#c6825c', '#f0c5a5'];
+    const stickColors = ['#00f0ff', '#ff2a85', '#ffd166', '#7cffb2', '#b06bff'];
     let tierIndex = 0;
     let roofIndex = 0;
     let supportIndex = 0;
     let foundationIndex = 0;
-    let crowdIndex = 0;
+    let bodyIndex = 0;
+    let headIndex = 0;
+    let stickIndex = 0;
     let seed = 55123;
     const rand = (): number => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -3160,6 +3226,11 @@ export class TrackView {
     };
 
     for (const stand of placements) {
+      const standIndex = this.grandstandExcitement.length;
+      this.grandstandCenters.push(stand.center.clone());
+      this.grandstandYaws.push(stand.yaw);
+      this.grandstandExcitement.push(0);
+
       // Concrete plinth extends 8 m below the stand and roots it into any slope.
       const foundationCenter = stand.center.clone().addScaledVector(stand.outward, 2.5);
       foundationCenter.y = stand.baseY - 4;
@@ -3182,18 +3253,54 @@ export class TrackView {
         tierColor.set(tier % 2 === 0 ? '#283446' : '#354356');
         tiers.setColorAt(tierIndex++, tierColor);
 
-        for (let person = 0; person < 7; person++) {
-          const offset = (rand() - 0.5) * 24;
-          const p = center.clone().addScaledVector(stand.tangent, offset);
-          p.y += 0.46;
-          p.addScaledVector(stand.outward, 0.2);
-          dummy.position.copy(p);
+        for (let person = 0; person < fansPerTier; person++) {
+          const along = -11.5 + (person / (fansPerTier - 1)) * 23 + (rand() - 0.5) * 0.7;
+          const bodyBase = center
+            .clone()
+            .addScaledVector(stand.tangent, along)
+            .addScaledVector(stand.outward, 0.18);
+          bodyBase.y += 0.28;
+          const headBase = bodyBase.clone();
+          headBase.y += 0.38;
+          headBase.addScaledVector(stand.outward, 0.02);
+          const stickBase = bodyBase.clone();
+          stickBase.y += 0.73;
+          stickBase.addScaledVector(stand.outward, 0.14);
+          stickBase.addScaledVector(stand.tangent, 0.08);
+
+          dummy.position.copy(bodyBase);
           dummy.rotation.set(0, stand.yaw, 0);
-          dummy.scale.set(0.34, 0.52, 0.34);
+          dummy.scale.set(0.34, 0.5, 0.29);
           dummy.updateMatrix();
-          crowd.setMatrixAt(crowdIndex, dummy.matrix);
-          crowdColor.setHSL(rand(), 0.62, 0.58);
-          crowd.setColorAt(crowdIndex++, crowdColor);
+          bodies.setMatrixAt(bodyIndex, dummy.matrix);
+          bodyColor.setHSL(rand(), 0.58, 0.38 + rand() * 0.26);
+          bodies.setColorAt(bodyIndex++, bodyColor);
+
+          dummy.position.copy(headBase);
+          dummy.rotation.set(0, stand.yaw, 0);
+          dummy.scale.set(0.115, 0.13, 0.115);
+          dummy.updateMatrix();
+          heads.setMatrixAt(headIndex, dummy.matrix);
+          skinColor.set(skinTones[Math.floor(rand() * skinTones.length)]!);
+          heads.setColorAt(headIndex++, skinColor);
+
+          dummy.position.copy(stickBase);
+          dummy.rotation.set(0, stand.yaw, 0.08);
+          dummy.scale.set(0.035, 0.38, 0.035);
+          dummy.updateMatrix();
+          sticks.setMatrixAt(stickIndex, dummy.matrix);
+          stickColor.set(stickColors[Math.floor(rand() * stickColors.length)]!);
+          sticks.setColorAt(stickIndex++, stickColor);
+
+          this.grandstandCrowd.push({
+            base: bodyBase,
+            headBase,
+            stickBase,
+            phase: rand() * Math.PI * 2,
+            column: person,
+            yaw: stand.yaw,
+            standIndex,
+          });
         }
       }
       const roofCenter = stand.center.clone().addScaledVector(stand.outward, 3.2);
@@ -3221,13 +3328,224 @@ export class TrackView {
     roofs.count = roofIndex;
     supports.count = supportIndex;
     foundations.count = foundationIndex;
-    crowd.count = crowdIndex;
-    for (const mesh of [tiers, roofs, supports, foundations, crowd]) {
+    bodies.count = bodyIndex;
+    heads.count = headIndex;
+    sticks.count = stickIndex;
+    for (const mesh of [tiers, roofs, supports, foundations, bodies, heads, sticks]) {
       mesh.instanceMatrix.needsUpdate = true;
     }
     if (tiers.instanceColor) tiers.instanceColor.needsUpdate = true;
-    if (crowd.instanceColor) crowd.instanceColor.needsUpdate = true;
-    this.group.add(tiers, roofs, supports, foundations, crowd);
+    if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+    if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
+    if (sticks.instanceColor) sticks.instanceColor.needsUpdate = true;
+    this.group.add(tiers, roofs, supports, foundations, bodies, heads, sticks);
+
+    this.confettiPositions.fill(9999);
+    const confettiGeometry = new THREE.BufferGeometry();
+    const confettiPositionAttribute = new THREE.BufferAttribute(this.confettiPositions, 3);
+    confettiPositionAttribute.setUsage(THREE.DynamicDrawUsage);
+    confettiGeometry.setAttribute('position', confettiPositionAttribute);
+    const confettiColorAttribute = new THREE.BufferAttribute(this.confettiColors, 3);
+    confettiColorAttribute.setUsage(THREE.DynamicDrawUsage);
+    confettiGeometry.setAttribute('color', confettiColorAttribute);
+    const confettiMaterial = this.adoptMaterial(
+      new THREE.PointsMaterial({
+        size: 0.2,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        sizeAttenuation: true,
+        toneMapped: false,
+      }),
+    );
+    this.crowdConfetti = new THREE.Points(confettiGeometry, confettiMaterial);
+    this.crowdConfetti.name = 'grandstand-confetti';
+    this.crowdConfetti.frustumCulled = false;
+    this.crowdConfetti.renderOrder = 3;
+    this.group.add(this.crowdConfetti);
+  }
+
+  get crowdIntensity(): number {
+    return this.crowdLevel;
+  }
+
+  get crowdProximityLevel(): number {
+    return this.crowdProximity;
+  }
+
+  triggerCrowdCelebration(): void {
+    this.crowdCelebrationUntil = this.crowdLastTime + 9;
+    this.confettiTimer = 0;
+    for (let i = 0; i < this.grandstandExcitement.length; i++) {
+      this.grandstandExcitement[i] = Math.max(1, this.grandstandExcitement[i] ?? 0);
+    }
+  }
+
+  resetCrowdCelebration(): void {
+    this.crowdCelebrationUntil = 0;
+    this.crowdLevel = 0;
+    this.crowdProximity = 0;
+    for (let i = 0; i < this.grandstandExcitement.length; i++) {
+      this.grandstandExcitement[i] = 0;
+    }
+    this.confettiLives.fill(0);
+    this.confettiPositions.fill(9999);
+    if (this.crowdConfetti) {
+      const geometry = this.crowdConfetti.geometry;
+      geometry.getAttribute('position').needsUpdate = true;
+      geometry.setDrawRange(0, 0);
+    }
+  }
+
+  getCelebrationPoints(): THREE.Vector3[] {
+    const frame = this.path.frameAt(0);
+    const points: THREE.Vector3[] = [
+      frame.position.clone().addScaledVector(frame.right, -11),
+      frame.position.clone().addScaledVector(frame.right, 11),
+      frame.position.clone().addScaledVector(frame.flatTangent, 28).addScaledVector(frame.right, 13),
+      frame.position.clone().addScaledVector(frame.flatTangent, 28).addScaledVector(frame.right, -13),
+      frame.position.clone().addScaledVector(frame.flatTangent, 56).addScaledVector(frame.right, 20),
+      frame.position.clone().addScaledVector(frame.flatTangent, 56).addScaledVector(frame.right, -20),
+    ];
+    for (const center of this.grandstandCenters.slice(0, 4)) points.push(center.clone());
+    return points;
+  }
+
+  private updateGrandstandCrowd(time: number, focus?: THREE.Vector3): void {
+    const bodies = this.crowdBodies;
+    const heads = this.crowdHeads;
+    const sticks = this.crowdSticks;
+    if (!bodies || !heads || !sticks) return;
+    const dt =
+      this.crowdLastTime === 0
+        ? 0.016
+        : THREE.MathUtils.clamp(time - this.crowdLastTime, 0, 0.1);
+    this.crowdLastTime = time;
+    let level = 0;
+    let proximity = 0;
+    const celebration = time < this.crowdCelebrationUntil;
+    for (let i = 0; i < this.grandstandCenters.length; i++) {
+      const center = this.grandstandCenters[i]!;
+      let target = 0;
+      if (focus) {
+        const distance = Math.hypot(focus.x - center.x, focus.z - center.z);
+        if (distance < 50) {
+          target = 1 - distance / 50;
+          proximity = Math.max(proximity, 1 - distance / 50);
+        }
+      }
+      if (celebration) {
+        target = 1;
+        proximity = 1;
+      }
+      const current = this.grandstandExcitement[i] ?? 0;
+      const next = current + (target - current) * (1 - Math.exp(-4.8 * dt));
+      this.grandstandExcitement[i] = next;
+      level = Math.max(level, next);
+    }
+    this.crowdLevel = level;
+    this.crowdProximity = proximity;
+
+    for (let i = 0; i < this.grandstandCrowd.length; i++) {
+      const fan = this.grandstandCrowd[i]!;
+      const excitement = this.grandstandExcitement[fan.standIndex] ?? 0;
+      const wave = Math.sin(time * (7.5 + excitement * 7) - fan.column * 0.52 + fan.phase);
+      const jump = Math.max(0, wave) * 0.25 * excitement;
+      this.crowdDummy.position.set(fan.base.x, fan.base.y + jump, fan.base.z);
+      this.crowdDummy.rotation.set(0, fan.yaw, 0);
+      this.crowdDummy.scale.set(0.34, 0.5, 0.29);
+      this.crowdDummy.updateMatrix();
+      bodies.setMatrixAt(i, this.crowdDummy.matrix);
+
+      this.crowdDummy.position.set(
+        fan.headBase.x,
+        fan.headBase.y + jump,
+        fan.headBase.z,
+      );
+      this.crowdDummy.rotation.set(0, fan.yaw, 0);
+      this.crowdDummy.scale.set(0.115, 0.13, 0.115);
+      this.crowdDummy.updateMatrix();
+      heads.setMatrixAt(i, this.crowdDummy.matrix);
+
+      this.crowdDummy.position.set(
+        fan.stickBase.x + Math.cos(time * 7 + fan.phase) * 0.08 * excitement,
+        fan.stickBase.y + jump + 0.08 * excitement,
+        fan.stickBase.z,
+      );
+      this.crowdDummy.rotation.set(
+        0,
+        fan.yaw,
+        0.08 + Math.sin(time * 9 + fan.phase) * 0.82 * excitement,
+      );
+      this.crowdDummy.scale.set(0.035, 0.38, 0.035);
+      this.crowdDummy.updateMatrix();
+      sticks.setMatrixAt(i, this.crowdDummy.matrix);
+    }
+    bodies.instanceMatrix.needsUpdate = true;
+    heads.instanceMatrix.needsUpdate = true;
+    sticks.instanceMatrix.needsUpdate = true;
+
+    this.confettiTimer -= dt;
+    if (this.confettiTimer <= 0) {
+      this.confettiTimer = celebration ? 0.14 : 0.24;
+      for (let i = 0; i < this.grandstandExcitement.length; i++) {
+        const excitement = this.grandstandExcitement[i] ?? 0;
+        if (excitement <= 0.28) continue;
+        this.spawnConfetti(i, celebration ? 2 : 1);
+      }
+    }
+    this.updateConfetti(dt);
+  }
+
+  private spawnConfetti(standIndex: number, amount: number): void {
+    if (!this.crowdConfetti) return;
+    const center = this.grandstandCenters[standIndex];
+    const yaw = this.grandstandYaws[standIndex] ?? 0;
+    if (!center) return;
+    const tangent = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const colors = ['#ff2a85', '#00e5ff', '#ffcf5a', '#b06bff', '#f8fbff'];
+    for (let k = 0; k < amount; k++) {
+      const slot = this.confettiCursor++ % 300;
+      const position = center
+        .clone()
+        .addScaledVector(tangent, (Math.random() - 0.5) * 21)
+        .addScaledVector(right, (Math.random() - 0.5) * 2.4);
+      position.y += 4.15;
+      this.confettiPositions[slot * 3] = position.x;
+      this.confettiPositions[slot * 3 + 1] = position.y;
+      this.confettiPositions[slot * 3 + 2] = position.z;
+      this.confettiVelocities[slot * 3] = (Math.random() - 0.5) * 3.8;
+      this.confettiVelocities[slot * 3 + 1] = 1.8 + Math.random() * 3.8;
+      this.confettiVelocities[slot * 3 + 2] = (Math.random() - 0.5) * 3.8;
+      this.confettiLives[slot] = 1.4 + Math.random() * 1.5;
+      const color = new THREE.Color(colors[Math.floor(Math.random() * colors.length)]!);
+      this.confettiColors[slot * 3] = color.r;
+      this.confettiColors[slot * 3 + 1] = color.g;
+      this.confettiColors[slot * 3 + 2] = color.b;
+    }
+    const geometry = this.crowdConfetti.geometry;
+    geometry.getAttribute('position').needsUpdate = true;
+    geometry.getAttribute('color').needsUpdate = true;
+    geometry.setDrawRange(0, 300);
+  }
+
+  private updateConfetti(dt: number): void {
+    if (!this.crowdConfetti) return;
+    for (let i = 0; i < 300; i++) {
+      if (this.confettiLives[i]! <= 0) continue;
+      this.confettiLives[i] = Math.max(0, this.confettiLives[i]! - dt);
+      if (this.confettiLives[i]! <= 0) {
+        this.confettiPositions[i * 3 + 1] = 9999;
+        continue;
+      }
+      this.confettiVelocities[i * 3 + 1] -= 7.4 * dt;
+      this.confettiPositions[i * 3] += this.confettiVelocities[i * 3]! * dt;
+      this.confettiPositions[i * 3 + 1] += this.confettiVelocities[i * 3 + 1]! * dt;
+      this.confettiPositions[i * 3 + 2] += this.confettiVelocities[i * 3 + 2]! * dt;
+    }
+    this.crowdConfetti.geometry.getAttribute('position').needsUpdate = true;
   }
 
   private buildAdGantries(): void {
@@ -3639,6 +3957,7 @@ export class TrackView {
       material.opacity = 0.62 + Math.sin(time * 4.2 + i * 1.7) * 0.28;
     }
     this.updateSakuraPetals(time, focus);
+    this.updateGrandstandCrowd(time, focus);
   }
 
   /**

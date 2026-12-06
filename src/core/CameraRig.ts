@@ -41,6 +41,9 @@ export class CameraRig {
   private initialized = false;
   private readonly previousCarPosition = new THREE.Vector3();
   private hasPreviousCarPosition = false;
+  private launchTarget = 0;
+  private launchWeight = 0;
+  private ceremonyFocus: THREE.Vector3 | null = null;
 
   constructor(aspect: number) {
     this.baseFov = aspect < 0.85 ? 74 : 60;
@@ -61,12 +64,21 @@ export class CameraRig {
     return this.mode;
   }
 
+  /** Blend a side-front camera during the grid-girl countdown ceremony. */
+  setLaunchCeremony(weight: number, focus?: THREE.Vector3): void {
+    this.launchTarget = THREE.MathUtils.clamp(weight, 0, 1);
+    if (focus) this.ceremonyFocus = focus.clone();
+    else if (this.launchTarget <= 0) this.ceremonyFocus = null;
+  }
+
   get modeLabel(): string {
     return CAMERA_LABEL[this.mode];
   }
 
   snapTo(carPosition: THREE.Vector3, heading: number): void {
     this.followYaw = heading;
+    this.launchWeight = 0;
+    this.ceremonyFocus = null;
     const forward = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
     if (this.mode === 'hood') {
       this.position.copy(carPosition).addScaledVector(forward, -0.2);
@@ -191,18 +203,42 @@ export class CameraRig {
     this.lookTarget.y = damp(this.lookTarget.y, lookDesired.y, lookRate * 0.8, dt);
     this.lookTarget.z = damp(this.lookTarget.z, lookDesired.z, lookRate, dt);
 
+    this.launchWeight = damp(this.launchWeight, this.launchTarget, 3.1, dt);
+    const launch = this.launchWeight;
+
     // Collision shake decays quickly and never becomes disorienting.
     this.shake = Math.max(0, this.shake - dt * 2.8);
     const shakeAmount = this.shake * this.shake;
     const jitterX = (Math.random() - 0.5) * shakeAmount * 0.9;
     const jitterY = (Math.random() - 0.5) * shakeAmount * 0.55;
 
-    this.camera.position.set(
-      this.position.x + jitterX,
-      this.position.y + jitterY,
-      this.position.z + jitterX * 0.5,
-    );
-    this.camera.lookAt(this.lookTarget);
+    let cameraX = this.position.x + jitterX;
+    let cameraY = this.position.y + jitterY;
+    let cameraZ = this.position.z + jitterX * 0.5;
+    let lookX = this.lookTarget.x;
+    let lookY = this.lookTarget.y;
+    let lookZ = this.lookTarget.z;
+    if (launch > 0.001 && this.ceremonyFocus) {
+      const outward = new THREE.Vector3(
+        this.ceremonyFocus.x - carPosition.x,
+        0,
+        this.ceremonyFocus.z - carPosition.z,
+      );
+      if (outward.lengthSq() > 0.001) outward.normalize();
+      const ceremonyPos = this.ceremonyFocus.clone().addScaledVector(outward, 7.2);
+      ceremonyPos.y = carPosition.y + 2.8;
+      const ceremonyLook = this.ceremonyFocus.clone();
+      ceremonyLook.y = carPosition.y + 1.05;
+      cameraX = THREE.MathUtils.lerp(cameraX, ceremonyPos.x, launch);
+      cameraY = THREE.MathUtils.lerp(cameraY, ceremonyPos.y, launch);
+      cameraZ = THREE.MathUtils.lerp(cameraZ, ceremonyPos.z, launch);
+      lookX = THREE.MathUtils.lerp(lookX, ceremonyLook.x, launch);
+      lookY = THREE.MathUtils.lerp(lookY, ceremonyLook.y, launch);
+      lookZ = THREE.MathUtils.lerp(lookZ, ceremonyLook.z, launch);
+    }
+
+    this.camera.position.set(cameraX, cameraY, cameraZ);
+    this.camera.lookAt(lookX, lookY, lookZ);
 
     const targetFov =
       this.baseFov + speedRatio * 11 + (state.nitroActive ? 9 : state.boosting ? 5 : 0);
