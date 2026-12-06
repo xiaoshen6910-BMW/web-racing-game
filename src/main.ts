@@ -185,6 +185,7 @@ class GameApp {
   private readonly tuneSpeedValueEl = mustGet('tune-speed-value');
   private readonly menuToastEl = mustGet('menu-toast');
   private readonly flashEl = mustGet('fx-flash');
+  private readonly lightningEl = mustGet('fx-lightning');
   private readonly ghostToggleEl = mustGet<HTMLButtonElement>('btn-ghost');
   private readonly ghostToggleStateEl = mustGet('ghost-toggle-state');
   private readonly modeRulesTitleEl = mustGet('mode-rules-title');
@@ -241,8 +242,13 @@ class GameApp {
   private menuToastTimer: number | null = null;
   private readonly trackPaths = new Map<string, TrackPath>();
   private hemiLight!: THREE.HemisphereLight;
+  private keyLight!: THREE.DirectionalLight;
   private rimLight!: THREE.DirectionalLight;
   private warmLight!: THREE.PointLight;
+  private hemiBaseIntensity = 1.1;
+  private keyBaseIntensity = 1.35;
+  private lightningTimer = 0;
+  private lightningFlash = 0;
 
   constructor() {
     const canvas = mustGet<HTMLCanvasElement>('scene');
@@ -410,6 +416,7 @@ class GameApp {
     const key = new THREE.DirectionalLight('#cfe6ff', 1.35);
     key.position.set(260, 420, -220);
     this.scene.add(key);
+    this.keyLight = key;
 
     const rim = new THREE.DirectionalLight('#00f0ff', 1.5);
     rim.position.set(-320, 160, 260);
@@ -429,20 +436,35 @@ class GameApp {
   private applyTrackTheme(track: TrackConfig): void {
     const wet = this.weather === 'HEAVY_RAIN';
     const sunset = this.weather === 'SUNSET_CLEAR';
-    const sky = wet ? '#02060e' : sunset ? '#200712' : track.skyColor;
-    const fog = wet ? '#050c17' : sunset ? '#3c1522' : track.fogColor;
-    this.scene.fog = new THREE.FogExp2(fog, wet ? 0.002 : 0.00135);
+    const sky = sunset ? '#2b1055' : wet ? '#0f172a' : '#050814';
+    const fog = sunset ? '#8b4a3f' : wet ? '#0f172a' : '#050814';
+    this.scene.fog = new THREE.FogExp2(fog, sunset ? 0.0009 : wet ? 0.0022 : 0.00135);
     this.scene.background = new THREE.Color(sky);
-    this.hemiLight.color.set(sky);
-    this.hemiLight.groundColor.set(fog);
-    this.hemiLight.intensity = wet ? 0.82 : 1.1;
-    this.rimLight.color.set(track.neonColor);
-    this.rimLight.intensity = wet ? 1.15 : 1.5;
-    this.warmLight.color.set(wet ? '#4f86ff' : sunset ? '#ff6b35' : track.neonColor);
-    this.warmLight.intensity = wet ? 10 : 18;
+    this.hemiLight.color.set(sunset ? '#ffbc78' : wet ? '#2b3a50' : '#0a1122');
+    this.hemiLight.groundColor.set(sunset ? '#4b1d2f' : wet ? '#0f172a' : '#050814');
+    this.hemiBaseIntensity = sunset ? 1.8 : wet ? 1.0 : 0.86;
+    this.hemiLight.intensity = this.hemiBaseIntensity;
+    this.keyLight.color.set(sunset ? '#ffcf91' : wet ? '#a8c2de' : '#b8d5ff');
+    this.keyBaseIntensity = sunset ? 1.8 : wet ? 1.3 : 1.0;
+    this.keyLight.intensity = this.keyBaseIntensity;
+    this.rimLight.color.set(sunset ? '#ff8b4c' : wet ? '#6b9bbf' : track.neonColor);
+    this.rimLight.intensity = sunset ? 1.1 : wet ? 0.95 : 1.55;
+    this.warmLight.color.set(sunset ? '#ff7b00' : wet ? '#4c7298' : track.neonColor);
+    this.warmLight.intensity = sunset ? 30 : wet ? 9 : 16;
+    this.renderer.toneMappingExposure = sunset ? 1.2 : wet ? 1.08 : 1.04;
+    if ('environmentIntensity' in this.scene) {
+      this.scene.environmentIntensity = sunset ? 0.92 : wet ? 0.76 : 0.7;
+    }
+    this.lightningTimer = wet ? 12 + Math.random() * 6 : 0;
+    this.lightningFlash = 0;
+    this.lightningEl.style.opacity = '0';
     this.trackView?.setWeather(this.weather);
     this.weatherSystem.setWeather(this.weather);
-    applyCssTheme(track.neonColor);
+    this.applyCarWeather();
+    applyCssTheme(sunset ? '#ff9a4a' : wet ? '#7fb8ff' : track.neonColor);
+    document.body.classList.toggle('weather-sunset', sunset);
+    document.body.classList.toggle('weather-storm', wet);
+    document.body.classList.toggle('weather-midnight', !sunset && !wet);
   }
 
   private buildSession(track: TrackConfig, car: CarConfig, paint: string): void {
@@ -468,14 +490,7 @@ class GameApp {
     this.trackView = new TrackView(track);
     this.scene.add(this.trackView.group);
 
-    const visual = this.save.visualCustom;
-    this.carMesh = new CarMesh(car, {
-      primaryColor: paint,
-      accentColor: accentFor(paint),
-      underglowColor: visual.underglowColor,
-      wheelStyle: visual.wheelStyle,
-      flameColor: visual.flameColor,
-    });
+    this.carMesh = new CarMesh(car, this.currentCarMeshOptions(paint));
     this.scene.add(this.carMesh.group, this.carMesh.effectsRoot);
 
     this.physics = new VehiclePhysics(
@@ -1076,7 +1091,44 @@ class GameApp {
       underglowColor: visual.underglowColor,
       wheelStyle: visual.wheelStyle,
       flameColor: visual.flameColor,
+      headlights: this.weather === 'MIDNIGHT_NEON',
     };
+  }
+
+  private applyCarWeather(): void {
+    const midnight = this.weather === 'MIDNIGHT_NEON';
+    this.carMesh?.setHeadlights(midnight);
+    this.carMesh?.setUnderglowBoost(midnight ? 1.7 : 1);
+    this.garagePreviewMesh?.setHeadlights(midnight);
+    this.garagePreviewMesh?.setUnderglowBoost(midnight ? 1.7 : 1);
+  }
+
+  private updateLightning(dt: number): void {
+    if (this.weather !== 'HEAVY_RAIN') {
+      if (this.lightningFlash > 0) {
+        this.lightningFlash = 0;
+        this.lightningEl.style.opacity = '0';
+        this.hemiLight.intensity = this.hemiBaseIntensity;
+        this.keyLight.intensity = this.keyBaseIntensity;
+      }
+      return;
+    }
+    this.lightningTimer -= dt;
+    if (this.lightningTimer <= 0) {
+      this.lightningTimer = 12 + Math.random() * 6;
+      this.lightningFlash = 0.15;
+    }
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt);
+      const pulse = this.lightningFlash / 0.15;
+      this.hemiLight.intensity = this.hemiBaseIntensity + pulse * 2.4;
+      this.keyLight.intensity = this.keyBaseIntensity + pulse * 3.6;
+      this.lightningEl.style.opacity = String(0.34 * pulse);
+    } else {
+      this.hemiLight.intensity = this.hemiBaseIntensity;
+      this.keyLight.intensity = this.keyBaseIntensity;
+      this.lightningEl.style.opacity = '0';
+    }
   }
 
   private rebuildPlayerCarMesh(): void {
@@ -1093,6 +1145,7 @@ class GameApp {
     this.carMesh.setTransform(position, heading, pitch);
     this.carMesh.group.visible = wasVisible;
     this.carMesh.effectsRoot.visible = wasVisible;
+    this.applyCarWeather();
     this.refreshDebug();
   }
 
@@ -1228,6 +1281,7 @@ class GameApp {
     this.garagePreviewMesh = mesh;
     this.carMesh.group.visible = false;
     this.carMesh.effectsRoot.visible = false;
+    this.applyCarWeather();
   }
 
   private selectGarageCar(carId: string): void {
@@ -1595,6 +1649,7 @@ class GameApp {
       save: this.save,
       ghostEnabled: this.ghostEnabled,
       surfaceGrip: this.weatherGrip,
+      headlights: this.weather === 'MIDNIGHT_NEON',
       challengeGhost:
         this.selectedMode === 'TIME_TRIAL'
           ? this.save.getGhostChallenge(this.selectedTrackId)
@@ -1757,6 +1812,7 @@ class GameApp {
     this.accumulator = Math.min(this.accumulator, 0.2);
     this.trackView.update(this.elapsed);
     this.weatherSystem.update(dt, this.physics.position);
+    this.updateLightning(dt);
     this.race?.updateVisuals(dt);
     this.sparkSystem.update(dt);
     if (this.garagePreviewMesh) {

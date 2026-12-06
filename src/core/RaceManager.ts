@@ -102,6 +102,7 @@ export interface RaceManagerOptions {
   }) => void;
   ghostEnabled?: boolean;
   surfaceGrip?: number;
+  headlights?: boolean;
   challengeGhost?: BestLapRecord | null;
 }
 
@@ -133,6 +134,7 @@ export class RaceManager {
   }) => void;
   private readonly totalLaps: number;
   private readonly minLapMs: number;
+  private readonly headlights: boolean;
 
   private readonly runners: Runner[] = [];
   private readonly bots: Runner[] = [];
@@ -184,6 +186,7 @@ export class RaceManager {
     this.onElimination = options.onElimination;
     this.ghostEnabled = options.ghostEnabled ?? true;
     this.challengeGhost = options.challengeGhost ?? null;
+    this.headlights = options.headlights ?? false;
     this.totalLaps = options.trackView.config.laps;
     // Sanity guard: no car can average 432 km/h (120 m/s) around a lap.
     this.minLapMs = (this.trackPath.length / 120) * 1000;
@@ -251,6 +254,7 @@ export class RaceManager {
       const mesh = new CarMesh(botDriver.config, {
         detail: 'simple',
         policeLights: police,
+        headlights: this.headlights,
       });
       const physics = new VehiclePhysics(this.trackPath, botDriver.config);
       this.scene.add(mesh.group, mesh.effectsRoot);
@@ -419,11 +423,15 @@ export class RaceManager {
       if (!bot.bot || bot.eliminated) continue;
       const input = bot.bot.getInput(dt, this.trackPath, this.botState(bot), sensors);
       this.updateRunner(bot, dt, input, false);
+      if (bot.isPolice) bot.physics.alignToSplineHeight();
     }
 
     if (this.player.physics.isDrifting) this.driftSeconds += dt;
     this.detectNearMiss();
     this.resolveCarCollisions();
+    for (const bot of this.bots) {
+      if (bot.isPolice && !bot.eliminated) bot.physics.alignToSplineHeight();
+    }
     this.awareness = this.computeAwareness();
     this.updateModeState(dt);
     if (this.phase !== 'RACING') return;

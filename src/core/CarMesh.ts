@@ -25,6 +25,7 @@ export interface CarMeshOptions {
   wheelStyle?: WheelStyle;
   flameColor?: FlameColor;
   policeLights?: boolean;
+  headlights?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -676,8 +677,12 @@ export class CarMesh {
   private readonly flameColor: FlameColor;
   private readonly underglowColor: string;
   private readonly policeLights: boolean;
+  private readonly headlights: boolean;
   private policeRedMaterial: THREE.MeshBasicMaterial | null = null;
   private policeBlueMaterial: THREE.MeshBasicMaterial | null = null;
+  private headlightGroup: THREE.Group | null = null;
+  private underglowPlate: THREE.Mesh | null = null;
+  private underglowBoost = 1;
 
   private bodyMaterial!: THREE.MeshPhysicalMaterial;
   private accentMaterial!: THREE.MeshBasicMaterial;
@@ -716,6 +721,7 @@ export class CarMesh {
     this.underglowColor =
       options.underglowColor ?? options.accentColor ?? config.accentColor;
     this.policeLights = options.policeLights ?? false;
+    this.headlights = options.headlights ?? false;
     this.group.rotation.order = 'YXZ';
     this.group.add(this.bodyGroup);
     this.build(
@@ -1127,11 +1133,50 @@ export class CarMesh {
     glowPlate.rotation.x = -Math.PI / 2;
     glowPlate.position.y = 0.045;
     glowPlate.visible = this.underglowColor !== 'NONE';
+    this.underglowPlate = glowPlate;
     this.group.add(glowPlate);
 
     if (this.policeLights) this.buildPoliceLightbar(roofY, carbonMat);
+    this.buildHeadlightBeams(front);
+    this.setHeadlights(this.headlights);
 
     this.addExhaustFlames(accentColor);
+  }
+
+  private buildHeadlightBeams(front: number): void {
+    const group = new THREE.Group();
+    const beamMaterial = this.material(
+      new THREE.MeshBasicMaterial({
+        color: '#d7f6ff',
+        transparent: true,
+        opacity: 0.105,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    );
+    for (const side of [-1, 1]) {
+      const beam = new THREE.Mesh(
+        this.track(new THREE.ConeGeometry(0.34, 5.4, 10, 1, true)),
+        beamMaterial,
+      );
+      beam.rotation.x = -Math.PI / 2;
+      beam.position.set(side * 0.55, 0.58, front + 2.55);
+      group.add(beam);
+    }
+    group.visible = false;
+    this.headlightGroup = group;
+    this.bodyGroup.add(group);
+  }
+
+  setHeadlights(active: boolean): void {
+    if (this.headlightGroup) this.headlightGroup.visible = active && !this.ghost;
+  }
+
+  setUnderglowBoost(boost: number): void {
+    this.underglowBoost = THREE.MathUtils.clamp(boost, 0.4, 2);
+    this.underglowPlate?.scale.setScalar(1 + (this.underglowBoost - 1) * 0.28);
   }
 
   private buildPoliceLightbar(roofY: number, carbon: THREE.Material): void {
@@ -1859,7 +1904,7 @@ export class CarMesh {
           : 0.55;
     this.underglowMaterial.opacity = THREE.MathUtils.lerp(
       this.underglowMaterial.opacity,
-      this.ghost ? 0.2 : glowTarget,
+      this.ghost ? 0.2 : Math.min(1, glowTarget * this.underglowBoost),
       1 - Math.exp(-6 * dt),
     );
 

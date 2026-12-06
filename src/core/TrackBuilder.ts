@@ -392,6 +392,29 @@ function makeBoostTexture(): THREE.CanvasTexture {
   return makeTexture(canvas);
 }
 
+function makeSunTexture(): THREE.CanvasTexture {
+  const canvas = createCanvas(512);
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 512, 512);
+  const halo = ctx.createRadialGradient(256, 256, 24, 256, 256, 250);
+  halo.addColorStop(0, 'rgba(255,255,244,1)');
+  halo.addColorStop(0.16, 'rgba(255,238,176,1)');
+  halo.addColorStop(0.3, 'rgba(255,160,58,0.95)');
+  halo.addColorStop(0.56, 'rgba(255,102,24,0.22)');
+  halo.addColorStop(1, 'rgba(255,90,20,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.beginPath();
+  ctx.arc(256, 256, 94, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,247,208,0.95)';
+  ctx.shadowColor = '#ff9d3d';
+  ctx.shadowBlur = 54;
+  ctx.fill();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 function makeSignTexture(title: string, subtitle: string, neonColor: string): THREE.CanvasTexture {
   const canvas = createCanvas(1024, 192);
   const ctx = canvas.getContext('2d')!;
@@ -595,6 +618,9 @@ export class TrackView {
   private wetOverlay: THREE.Mesh | null = null;
   private wetMaterial: THREE.MeshPhysicalMaterial | null = null;
   private skyMaterial: THREE.ShaderMaterial | null = null;
+  private cityMaterialA: THREE.MeshStandardMaterial | null = null;
+  private cityMaterialB: THREE.MeshStandardMaterial | null = null;
+  private sunDisc: THREE.Sprite | null = null;
   private weather: WeatherType = 'MIDNIGHT_NEON';
 
   constructor(config: TrackConfig) {
@@ -704,6 +730,9 @@ export class TrackView {
       ),
     );
     group.add(stars);
+
+    /* Sunset sun disc ---------------------------------------------- */
+    this.buildSunDisc();
 
     /* Road --------------------------------------------------------- */
     const asphalt = this.adoptTexture(makeAsphaltTexture(config.roadColor));
@@ -934,6 +963,31 @@ export class TrackView {
       if (dx * dx + dz * dz < (half + 4) ** 2) return true;
     }
     return false;
+  }
+
+  private buildSunDisc(): void {
+    const texture = this.adoptTexture(makeSunTexture());
+    const material = this.adoptMaterial(
+      new THREE.SpriteMaterial({
+        map: texture,
+        color: '#ffffff',
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        fog: false,
+      }),
+    );
+    const sun = new THREE.Sprite(material);
+    const frame = this.path.frameAt(0);
+    const position = frame.position.clone().addScaledVector(frame.flatTangent, 2400);
+    position.y += 360;
+    sun.position.copy(position);
+    sun.scale.set(520, 520, 1);
+    sun.visible = false;
+    this.sunDisc = sun;
+    this.group.add(sun);
   }
 
   private buildSupportPillars(): void {
@@ -1620,6 +1674,8 @@ export class TrackView {
         metalness: 0.35,
       }),
     );
+    this.cityMaterialA = materialA;
+    this.cityMaterialB = materialB;
 
     const scenery = this.config.scenery ?? 'city';
     const count =
@@ -1735,31 +1791,41 @@ export class TrackView {
     this.group.add(poles, glows);
   }
 
-  /** Weather-specific road response: rain gets a reflective, lower-grip sheen. */
+  /** Weather-specific sky, city emissive and road response. */
   setWeather(weather: WeatherType): void {
     this.weather = weather;
     const wet = weather === 'HEAVY_RAIN';
     const sunset = weather === 'SUNSET_CLEAR';
+    const top = new THREE.Color(
+      sunset ? '#2b1055' : wet ? '#0f172a' : '#050814',
+    );
+    const bottom = new THREE.Color(
+      sunset ? '#ff7b00' : wet ? '#1b2a3a' : '#08142a',
+    );
+    const glow = new THREE.Color(
+      sunset ? '#ffb347' : wet ? '#a9c7ff' : this.config.neonColor,
+    );
     if (this.skyMaterial) {
-      const top = new THREE.Color(this.config.skyColor);
-      const bottom = new THREE.Color(this.config.fogColor);
-      if (wet) {
-        top.lerp(new THREE.Color('#02060e'), 0.62);
-        bottom.lerp(new THREE.Color('#071220'), 0.58);
-      } else if (sunset) {
-        top.lerp(new THREE.Color('#2b0713'), 0.42);
-        bottom.lerp(new THREE.Color('#7e2c1c'), 0.34);
-      }
       (this.skyMaterial.uniforms.topColor!.value as THREE.Color).copy(top);
       (this.skyMaterial.uniforms.bottomColor!.value as THREE.Color).copy(bottom);
+      (this.skyMaterial.uniforms.glowColor!.value as THREE.Color).copy(glow);
+    }
+    if (this.cityMaterialA) {
+      this.cityMaterialA.emissiveIntensity = sunset ? 1.18 : wet ? 0.46 : 2.15;
+    }
+    if (this.cityMaterialB) {
+      this.cityMaterialB.emissiveIntensity = sunset ? 1.05 : wet ? 0.4 : 1.95;
+    }
+    if (this.sunDisc) {
+      this.sunDisc.visible = sunset;
     }
     if (this.roadMaterial) {
-      this.roadMaterial.roughness = wet ? 0.26 : 0.68;
-      this.roadMaterial.metalness = wet ? 0.66 : 0.28;
-      this.roadMaterial.envMapIntensity = wet ? 1.25 : 1;
+      this.roadMaterial.roughness = wet ? 0.26 : sunset ? 0.5 : 0.68;
+      this.roadMaterial.metalness = wet ? 0.66 : sunset ? 0.42 : 0.28;
+      this.roadMaterial.envMapIntensity = wet ? 1.25 : sunset ? 1.15 : 1;
     }
     if (this.wetMaterial) {
-      this.wetMaterial.opacity = wet ? 0.16 : 0;
+      this.wetMaterial.opacity = wet ? 0.18 : 0;
     }
     if (this.wetOverlay) {
       this.wetOverlay.visible = wet;

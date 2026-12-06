@@ -202,6 +202,17 @@ export class VehiclePhysics {
     this.position.z += z;
   }
 
+  /**
+   * Police / pursuit height lock: snap the chassis onto the spline's current
+   * deck. At a figure-8 overpass this uses splineProgress, so a pursuer can
+   * never drop through the elevated deck or get stuck at ground height.
+   */
+  alignToSplineHeight(): void {
+    const frame = this.track.frameAt(this.splineProgress);
+    this.position.y =
+      frame.position.y + this.trackLateral * Math.tan(frame.bank) + 0.02;
+  }
+
   /** Recompute surface height/lateral after an external position change. */
   settleOnTrack(): void {
     const projection = this.track.project(

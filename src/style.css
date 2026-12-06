@@ -130,6 +130,18 @@ button {
   transition: opacity 0.35s ease-out;
 }
 
+.fx-lightning {
+  background: linear-gradient(
+    180deg,
+    rgba(222, 240, 255, 0.9),
+    rgba(167, 199, 255, 0.36) 42%,
+    transparent 78%
+  );
+  opacity: 0;
+  mix-blend-mode: screen;
+  transition: opacity 0.06s linear;
+}
+
 /* ------------------------------------------------------------------
    HUD
    ------------------------------------------------------------------ */
@@ -739,6 +751,18 @@ body.touch-ui .touch-controls {
   background:
     radial-gradient(ellipse at 50% 42%, rgba(5, 3, 15, 0.02) 0%, rgba(5, 3, 15, 0.55) 55%, rgba(5, 3, 15, 0.94) 100%),
     linear-gradient(180deg, rgba(5, 3, 15, 0.85), transparent 28%, transparent 70%, rgba(5, 3, 15, 0.92));
+}
+
+body.weather-sunset .menu-screen {
+  background:
+    radial-gradient(ellipse at 50% 44%, rgba(43, 16, 85, 0.02) 0%, rgba(43, 16, 85, 0.28) 56%, rgba(30, 8, 34, 0.78) 100%),
+    linear-gradient(180deg, rgba(43, 16, 85, 0.32), transparent 30%, transparent 68%, rgba(43, 16, 85, 0.7));
+}
+
+body.weather-storm .menu-screen {
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(15, 23, 42, 0.04) 0%, rgba(15, 23, 42, 0.58) 58%, rgba(7, 11, 22, 0.94) 100%),
+    linear-gradient(180deg, rgba(15, 23, 42, 0.82), transparent 28%, transparent 68%, rgba(7, 11, 22, 0.92));
 }
 
 .menu-glow {
