@@ -229,6 +229,189 @@ export class TrackPath {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Global track-clearance probe                                       */
+/* ------------------------------------------------------------------ */
+
+export interface TrackClearanceHit {
+  distance: number;
+  roadY: number;
+  center: THREE.Vector3;
+  right: THREE.Vector3;
+  tangent: THREE.Vector3;
+  frameIndex: number;
+  progress: number;
+}
+
+/**
+ * Spatial hash over every closed-loop track segment. It is deliberately
+ * segment-based (not vertex-only) so terrain, pillars and props are tested
+ * against the whole asphalt ribbon even at figure-8 crossings.
+ */
+export class TrackClearance {
+  readonly path: TrackPath;
+  readonly halfWidth: number;
+  private readonly cellSize = 32;
+  private readonly cells = new Map<string, number[]>();
+
+  constructor(path: TrackPath) {
+    this.path = path;
+    this.halfWidth = path.halfWidth;
+    for (let i = 0; i < path.count; i++) {
+      const p = path.frames[i]!.position;
+      const key = this.cellKey(Math.floor(p.x / this.cellSize), Math.floor(p.z / this.cellSize));
+      const bucket = this.cells.get(key);
+      if (bucket) bucket.push(i);
+      else this.cells.set(key, [i]);
+    }
+  }
+
+  private cellKey(ix: number, iz: number): string {
+    return `${ix}:${iz}`;
+  }
+
+  private scanSegments(
+    x: number,
+    z: number,
+    maxDistance: number,
+    visit: (distance: number, roadY: number, index: number, t: number) => void,
+  ): void {
+    const extent = Math.ceil((maxDistance + this.cellSize) / this.cellSize);
+    const cx = Math.floor(x / this.cellSize);
+    const cz = Math.floor(z / this.cellSize);
+    const seen = new Set<number>();
+    for (let ix = cx - extent; ix <= cx + extent; ix++) {
+      for (let iz = cz - extent; iz <= cz + extent; iz++) {
+        const bucket = this.cells.get(this.cellKey(ix, iz));
+        if (!bucket) continue;
+        for (const index of bucket) {
+          if (seen.has(index)) continue;
+          seen.add(index);
+          const a = this.path.frames[index]!;
+          const b = this.path.frames[(index + 1) % this.path.count]!;
+          const ex = b.position.x - a.position.x;
+          const ez = b.position.z - a.position.z;
+          const lenSq = ex * ex + ez * ez;
+          if (lenSq < 1e-8) continue;
+          const t = THREE.MathUtils.clamp(
+            ((x - a.position.x) * ex + (z - a.position.z) * ez) / lenSq,
+            0,
+            1,
+          );
+          const px = a.position.x + ex * t;
+          const pz = a.position.z + ez * t;
+          const dx = x - px;
+          const dz = z - pz;
+          const distance = Math.sqrt(dx * dx + dz * dz);
+          if (distance > maxDistance) continue;
+          const bank = THREE.MathUtils.lerp(a.bank, b.bank, t);
+          const centerY = THREE.MathUtils.lerp(a.position.y, b.position.y, t);
+          const rx = THREE.MathUtils.lerp(a.right.x, b.right.x, t);
+          const rz = THREE.MathUtils.lerp(a.right.z, b.right.z, t);
+          const rLen = Math.max(1e-5, Math.sqrt(rx * rx + rz * rz));
+          const lateral = (dx * rx + dz * rz) / rLen;
+          const roadY = centerY + lateral * Math.tan(bank);
+          visit(distance, roadY, index, t);
+        }
+      }
+    }
+  }
+
+  query(x: number, z: number, maxDistance: number): TrackClearanceHit | null {
+    let bestDistance = Infinity;
+    let bestIndex = -1;
+    let bestT = 0;
+    this.scanSegments(x, z, maxDistance, (distance, _roadY, index, t) => {
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestIndex = index;
+        bestT = t;
+      }
+    });
+    if (bestIndex < 0) return null;
+    const a = this.path.frames[bestIndex]!;
+    const b = this.path.frames[(bestIndex + 1) % this.path.count]!;
+    const center = new THREE.Vector3().lerpVectors(a.position, b.position, bestT);
+    const right = new THREE.Vector3().lerpVectors(a.right, b.right, bestT).normalize();
+    const tangent = new THREE.Vector3().lerpVectors(a.flatTangent, b.flatTangent, bestT).normalize();
+    const dx = x - center.x;
+    const dz = z - center.z;
+    const lateral = dx * right.x + dz * right.z;
+    const bank = THREE.MathUtils.lerp(a.bank, b.bank, bestT);
+    return {
+      distance: bestDistance,
+      roadY: center.y + lateral * Math.tan(bank),
+      center,
+      right,
+      tangent,
+      frameIndex: bestIndex,
+      progress: ((bestIndex + bestT) / this.path.count) % 1,
+    };
+  }
+
+  /** Lowest nearby asphalt surface; used to trench terrain under every road. */
+  lowestRoadY(x: number, z: number, maxDistance: number): number | null {
+    let lowest = Infinity;
+    this.scanSegments(x, z, maxDistance, (_distance, roadY) => {
+      if (roadY < lowest) lowest = roadY;
+    });
+    return Number.isFinite(lowest) ? lowest : null;
+  }
+
+  isClear(x: number, z: number, extraClearance: number): boolean {
+    const limit = this.halfWidth + extraClearance;
+    const hit = this.query(x, z, limit + 0.02);
+    return hit === null || hit.distance > limit;
+  }
+
+  /** Clearance against only roads below a column's top (never the deck it supports). */
+  isClearBelow(x: number, z: number, extraClearance: number, maxSurfaceY: number): boolean {
+    const limit = this.halfWidth + extraClearance;
+    let blocked = false;
+    this.scanSegments(x, z, limit + 0.02, (_distance, roadY) => {
+      if (roadY < maxSurfaceY - 0.5) blocked = true;
+    });
+    return !blocked;
+  }
+
+  nearestLowerRoad(
+    x: number,
+    z: number,
+    maxDistance: number,
+    maxSurfaceY: number,
+  ): TrackClearanceHit | null {
+    let bestDistance = Infinity;
+    let bestIndex = -1;
+    let bestT = 0;
+    this.scanSegments(x, z, maxDistance, (distance, roadY, index, t) => {
+      if (roadY >= maxSurfaceY - 0.5) return;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestIndex = index;
+        bestT = t;
+      }
+    });
+    if (bestIndex < 0) return null;
+    const a = this.path.frames[bestIndex]!;
+    const b = this.path.frames[(bestIndex + 1) % this.path.count]!;
+    const center = new THREE.Vector3().lerpVectors(a.position, b.position, bestT);
+    const right = new THREE.Vector3().lerpVectors(a.right, b.right, bestT).normalize();
+    const tangent = new THREE.Vector3().lerpVectors(a.flatTangent, b.flatTangent, bestT).normalize();
+    const bank = THREE.MathUtils.lerp(a.bank, b.bank, bestT);
+    const dx = x - center.x;
+    const dz = z - center.z;
+    return {
+      distance: bestDistance,
+      roadY: center.y + (dx * right.x + dz * right.z) * Math.tan(bank),
+      center,
+      right,
+      tangent,
+      frameIndex: bestIndex,
+      progress: ((bestIndex + bestT) / this.path.count) % 1,
+    };
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /*  Procedural texture helpers (no external assets)                    */
 /* ------------------------------------------------------------------ */
 
@@ -715,10 +898,11 @@ function buildTerrainShoulder(
   path: TrackPath,
   side: -1 | 1,
   halfWidth: number,
+  clearance: TrackClearance,
 ): THREE.BufferGeometry {
   const { frames, count } = path;
-  const offsets = [halfWidth + 1.35, halfWidth + 7.5, halfWidth + 22, halfWidth + 48];
-  const drops = [-0.12, -0.55, -2.7, -6.4];
+  const offsets = TERRAIN_PROFILE.map(([offset]) => halfWidth + offset);
+  const drops = TERRAIN_PROFILE.map(([, drop]) => drop);
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -730,6 +914,11 @@ function buildTerrainShoulder(
       const lateral = side * offsets[r]!;
       const p = frame.position.clone().addScaledVector(frame.right, lateral);
       p.y = frame.position.y + lateral * Math.tan(frame.bank) + drops[r]!;
+      // Cut a trench beneath every nearby road, including other levels of a
+      // figure-8. The lowest nearby surface wins, so a high shoulder can never
+      // bury a lower carriageway.
+      const floor = clearance.lowestRoadY(p.x, p.z, halfWidth + 6.0);
+      if (floor !== null) p.y = Math.min(p.y, floor - 0.6);
       positions.push(p.x, p.y, p.z);
       uvs.push(r / (rows - 1), (i * path.stepLength) / 22);
     }
@@ -799,6 +988,19 @@ function buildDashedCentreLine(path: TrackPath, lift: number): THREE.BufferGeome
 
 const GROUND_Y = -8;
 
+/** Lateral verge profile: [offset beyond road edge, relative height]. */
+const TERRAIN_PROFILE: readonly [number, number][] = [
+  [1.35, -0.12],
+  [4, -0.35],
+  [7.5, -0.7],
+  [12, -1.3],
+  [17, -2.1],
+  [23, -3.0],
+  [30, -4.0],
+  [39, -5.2],
+  [50, -6.4],
+];
+
 export class TrackView {
   readonly config: TrackConfig;
   readonly path: TrackPath;
@@ -806,6 +1008,7 @@ export class TrackView {
   readonly boostPads: BoostPad[] = [];
   readonly neonColor: THREE.Color;
   readonly accentColor: THREE.Color;
+  private readonly clearance: TrackClearance;
 
   private readonly materials: THREE.Material[] = [];
   private readonly textures: THREE.Texture[] = [];
@@ -832,6 +1035,10 @@ export class TrackView {
   private shoulderMaterial: THREE.MeshStandardMaterial | null = null;
   private waterMaterial: THREE.MeshStandardMaterial | null = null;
   private hillMaterial: THREE.MeshStandardMaterial | null = null;
+  private harborLandMaterial: THREE.MeshStandardMaterial | null = null;
+  private readonly terrainShoulders: THREE.Mesh[] = [];
+  private readonly harborLandTopY = GROUND_Y + 6;
+  private readonly harborShoreX = 0;
   private daylightKerbs: THREE.Mesh[] = [];
   private neonKerbs: THREE.Mesh[] = [];
   private edgeLineMaterial: THREE.MeshBasicMaterial | null = null;
@@ -845,6 +1052,7 @@ export class TrackView {
   constructor(config: TrackConfig) {
     this.config = config;
     this.path = new TrackPath(config);
+    this.clearance = new TrackClearance(this.path);
     this.neonColor = new THREE.Color(config.neonColor);
     this.accentColor = new THREE.Color().setHSL((this.neonColor.getHSL({ h: 0, s: 0, l: 0 }).h + 0.55) % 1, 1, 0.58);
     this.build();
@@ -858,6 +1066,38 @@ export class TrackView {
   private adoptTexture<T extends THREE.Texture>(texture: T): T {
     this.textures.push(texture);
     return texture;
+  }
+
+  private isSafePropLocation(x: number, z: number, clearanceRadius: number): boolean {
+    return this.clearance.isClear(x, z, clearanceRadius);
+  }
+
+  private terrainFloorAt(x: number, z: number): number | null {
+    return this.clearance.lowestRoadY(x, z, this.path.halfWidth + 6.0);
+  }
+
+  /** Height of the generated verge mesh at a roadside position. */
+  private roadsideY(frame: TrackFrame, lateral: number): number {
+    const relative = Math.abs(lateral) - this.path.halfWidth;
+    let drop = TERRAIN_PROFILE[TERRAIN_PROFILE.length - 1]![1];
+    if (relative <= TERRAIN_PROFILE[0]![0]) {
+      drop = TERRAIN_PROFILE[0]![1];
+    } else {
+      for (let i = 0; i < TERRAIN_PROFILE.length - 1; i++) {
+        const [offA, dropA] = TERRAIN_PROFILE[i]!;
+        const [offB, dropB] = TERRAIN_PROFILE[i + 1]!;
+        if (relative <= offB) {
+          drop = THREE.MathUtils.lerp(dropA, dropB, (relative - offA) / (offB - offA));
+          break;
+        }
+      }
+    }
+    const x = frame.position.x + frame.right.x * lateral;
+    const z = frame.position.z + frame.right.z * lateral;
+    let y = frame.position.y + lateral * Math.tan(frame.bank) + drop;
+    const floor = this.terrainFloorAt(x, z);
+    if (floor !== null) y = Math.min(y, floor - 0.6);
+    return y;
   }
 
   private build(): void {
@@ -897,8 +1137,13 @@ export class TrackView {
     );
     this.shoulderMaterial = shoulderMaterial;
     for (const side of [-1, 1] as const) {
-      const shoulder = new THREE.Mesh(buildTerrainShoulder(path, side, half), shoulderMaterial);
+      const shoulder = new THREE.Mesh(
+        buildTerrainShoulder(path, side, half, this.clearance),
+        shoulderMaterial,
+      );
+      shoulder.name = 'terrain-shoulder';
       shoulder.receiveShadow = false;
+      this.terrainShoulders.push(shoulder);
       group.add(shoulder);
     }
 
@@ -1231,23 +1476,6 @@ export class TrackView {
     }
   }
 
-  /** Is a support column at this sample about to pierce a lower road? */
-  private isAboveLowerRoad(index: number): boolean {
-    const { frames, count } = this.path;
-    const frame = frames[index]!;
-    if (frame.position.y < 3) return false;
-    const half = this.path.halfWidth;
-    for (let j = 0; j < count; j += 5) {
-      if (Math.abs(j - index) < 50) continue;
-      const other = frames[j]!;
-      if (frame.position.y - other.position.y < 3.5) continue;
-      const dx = frame.position.x - other.position.x;
-      const dz = frame.position.z - other.position.z;
-      if (dx * dx + dz * dz < (half + 4) ** 2) return true;
-    }
-    return false;
-  }
-
   private buildSunDisc(): void {
     const texture = this.adoptTexture(makeSunTexture());
     const material = this.adoptMaterial(
@@ -1349,14 +1577,28 @@ export class TrackView {
     );
     const pillars = new THREE.InstancedMesh(pillarGeometry, pillarMaterial, count);
     const strips = new THREE.InstancedMesh(pillarGeometry, stripMaterial, count);
+    pillars.name = 'support-pillars';
+    strips.name = 'support-strips';
     const dummy = new THREE.Object3D();
     let placed = 0;
 
     for (let i = 0; i < count; i++) {
       const progress = (i * spacing + 8) / path.length;
-      const frameIndex = Math.floor(progress * path.count) % path.count;
-      if (this.isAboveLowerRoad(frameIndex)) continue;
       const frame = path.frameAt(progress);
+      const half = path.halfWidth;
+      const lower = this.clearance.nearestLowerRoad(
+        frame.position.x,
+        frame.position.z,
+        half + 3.0,
+        frame.position.y,
+      );
+      if (lower) {
+        if (frame.position.y - lower.roadY >= 3.0) {
+          this.buildPortalFrame(frame.position.y, lower, pillarMaterial);
+        }
+        continue;
+      }
+
       const height = frame.position.y - GROUND_Y;
       dummy.position.set(frame.position.x, GROUND_Y + height / 2, frame.position.z);
       dummy.rotation.set(0, Math.atan2(frame.flatTangent.x, frame.flatTangent.z), 0);
@@ -1376,6 +1618,63 @@ export class TrackView {
     pillars.instanceMatrix.needsUpdate = true;
     strips.instanceMatrix.needsUpdate = true;
     this.group.add(pillars, strips);
+  }
+
+  /**
+   * Replace a vertical column that would land on a lower carriageway with a
+   * portal frame: both legs stand outside the lower road and a crossbeam picks
+   * up the elevated deck above it.
+   */
+  private buildPortalFrame(
+    upperY: number,
+    lower: TrackClearanceHit,
+    material: THREE.Material,
+  ): void {
+    const beamTopY = upperY - 0.55;
+    const beamHeight = 0.8;
+    const beamBottomY = beamTopY - beamHeight;
+    let offset = this.path.halfWidth + 4.5;
+    let safe = false;
+    let leftX = 0;
+    let leftZ = 0;
+    let rightX = 0;
+    let rightZ = 0;
+    while (offset <= this.path.halfWidth + 15) {
+      leftX = lower.center.x - lower.right.x * offset;
+      leftZ = lower.center.z - lower.right.z * offset;
+      rightX = lower.center.x + lower.right.x * offset;
+      rightZ = lower.center.z + lower.right.z * offset;
+      safe =
+        this.clearance.isClearBelow(leftX, leftZ, 3.0, beamBottomY) &&
+        this.clearance.isClearBelow(rightX, rightZ, 3.0, beamBottomY);
+      if (safe) break;
+      offset += 2;
+    }
+    if (!safe) return;
+
+    const group = new THREE.Group();
+    group.position.copy(lower.center);
+    const basis = new THREE.Matrix4().makeBasis(lower.right, UP, lower.tangent);
+    group.quaternion.setFromRotationMatrix(basis);
+
+    const columnHeight = Math.max(2, beamBottomY - GROUND_Y);
+    const columnY = (GROUND_Y + beamBottomY) / 2 - lower.center.y;
+    for (const side of [-1, 1] as const) {
+      const column = new THREE.Mesh(new THREE.BoxGeometry(1.5, columnHeight, 1.5), material);
+      column.position.set(side * offset, columnY, 0);
+      column.name = 'portal-column';
+      group.add(column);
+    }
+    const beam = new THREE.Mesh(
+      new THREE.BoxGeometry(offset * 2 + 1.5, beamHeight, 1.7),
+      material,
+    );
+    beam.name = 'portal-beam';
+    beam.position.set(0, beamTopY - beamHeight / 2 - lower.center.y, 0);
+    group.add(beam);
+    group.name = 'portal-frame';
+    group.userData.beamBottomY = beamBottomY;
+    this.group.add(group);
   }
 
   private buildBridgeStructures(): void {
@@ -1498,7 +1797,15 @@ export class TrackView {
       const pierIndices: number[] = [];
       for (let k = 8; k < run.count - 4; k += 10) {
         const index = (run.start + k) % count;
-        if (this.isAboveLowerRoad(index)) continue;
+        const frame = frames[index]!;
+        const left = frame.position.clone().addScaledVector(frame.right, -(half + 1.8));
+        const right = frame.position.clone().addScaledVector(frame.right, half + 1.8);
+        if (
+          !this.clearance.isClearBelow(left.x, left.z, 3.0, frame.position.y - 0.5) ||
+          !this.clearance.isClearBelow(right.x, right.z, 3.0, frame.position.y - 0.5)
+        ) {
+          continue;
+        }
         pierIndices.push(index);
       }
       if (pierIndices.length > 0) {
@@ -1507,6 +1814,7 @@ export class TrackView {
           columnMaterial,
           pierIndices.length * 2,
         );
+        piers.name = 'bridge-side-piers';
         let placed = 0;
         for (const index of pierIndices) {
           const frame = frames[index]!;
@@ -1861,14 +2169,17 @@ export class TrackView {
       hillCount,
     );
     const hillDummy = new THREE.Object3D();
+    hills.name = 'terrain-hills';
     let hillIndex = 0;
     for (let attempt = 0; attempt < hillCount * 12 && hillIndex < hillCount; attempt++) {
       const x = THREE.MathUtils.lerp(minX - 260, maxX + 260, rand());
       const z = THREE.MathUtils.lerp(minZ - 260, maxZ + 260, rand());
-      if (distToTrack(x, z) < 115) continue;
+      if (scenery === 'harbor' && x < this.harborShoreX + 80) continue;
       const width = 24 + rand() * 80;
+      if (!this.isSafePropLocation(x, z, width * 0.55 + 8)) continue;
       const height = 5 + rand() * 24;
-      hillDummy.position.set(x, GROUND_Y + height * 0.27, z);
+      const baseY = scenery === 'harbor' ? this.harborLandTopY : GROUND_Y;
+      hillDummy.position.set(x, baseY + height * 0.27, z);
       hillDummy.rotation.set(0, rand() * Math.PI, rand() * 0.12 - 0.06);
       hillDummy.scale.set(width, height, width * (0.62 + rand() * 0.55));
       hillDummy.updateMatrix();
@@ -1945,15 +2256,19 @@ export class TrackView {
         const lateral = side * (this.path.halfWidth + 25 + rand() * 18);
         const x = frame.position.x + frame.right.x * lateral;
         const z = frame.position.z + frame.right.z * lateral;
-        const baseY = frame.position.y + lateral * Math.tan(frame.bank) - 1.7;
+        if (!this.isSafePropLocation(x, z, 4.5)) continue;
+        const baseY = this.roadsideY(frame, lateral);
         placeTree(x, z, baseY);
       }
       for (let attempt = 0; attempt < maxTrees * 8 && placed < maxTrees; attempt++) {
         const x = THREE.MathUtils.lerp(minX, maxX, rand());
         const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
-        if (distToTrack(x, z) < 31) continue;
+        if (!this.isSafePropLocation(x, z, 4.5)) continue;
         placeTree(x, z, GROUND_Y);
       }
+      trunks.name = 'conifer-trunks';
+      lower.name = 'conifer-lower';
+      upper.name = 'conifer-upper';
       trunks.count = placed;
       lower.count = placed;
       upper.count = placed;
@@ -2033,15 +2348,18 @@ export class TrackView {
         const lateral = side * (this.path.halfWidth + 19 + rand() * 15);
         const x = frame.position.x + frame.right.x * lateral;
         const z = frame.position.z + frame.right.z * lateral;
-        const baseY = frame.position.y + lateral * Math.tan(frame.bank) - 1.2;
+        if (!this.isSafePropLocation(x, z, 4.5)) continue;
+        const baseY = this.roadsideY(frame, lateral);
         placeSakura(x, z, baseY);
       }
       for (let attempt = 0; attempt < maxTrees * 8 && placed < maxTrees; attempt++) {
         const x = THREE.MathUtils.lerp(minX, maxX, rand());
         const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
-        if (distToTrack(x, z) < 28) continue;
+        if (!this.isSafePropLocation(x, z, 4.5)) continue;
         placeSakura(x, z, GROUND_Y);
       }
+      trunks.name = 'sakura-trunks';
+      canopies.name = 'sakura-canopies';
       trunks.count = placed;
       canopies.count = placed * 3;
       trunks.instanceMatrix.needsUpdate = true;
@@ -2060,13 +2378,14 @@ export class TrackView {
         rockMaterial,
         rockCount,
       );
+      rocks.name = 'mountain-rocks';
       const dummy = new THREE.Object3D();
       let placed = 0;
       for (let attempt = 0; attempt < rockCount * 10 && placed < rockCount; attempt++) {
         const x = THREE.MathUtils.lerp(minX, maxX, rand());
         const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
-        if (distToTrack(x, z) < 42) continue;
         const scale = 4 + rand() * 15;
+        if (!this.isSafePropLocation(x, z, 4.5 + scale)) continue;
         dummy.position.set(x, GROUND_Y + scale * 0.35, z);
         dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.4);
         dummy.scale.set(scale, scale * (0.55 + rand() * 0.5), scale * 0.8);
@@ -2079,6 +2398,25 @@ export class TrackView {
     }
 
     if (scenery === 'harbor') {
+      // Terrain is explicitly split at the shoreline: solid land east of the
+      // quay, open water west of it. All towers/palms are constrained to land,
+      // while yachts and bridge piers live over the water.
+      const landTexture = this.adoptTexture(makeTerrainTexture('city'));
+      landTexture.repeat.set(80, 80);
+      const landMaterial = this.adoptMaterial(
+        new THREE.MeshStandardMaterial({
+          map: landTexture,
+          color: '#6c7b63',
+          roughness: 0.97,
+          metalness: 0.02,
+        }),
+      );
+      this.harborLandMaterial = landMaterial;
+      const land = new THREE.Mesh(new THREE.BoxGeometry(4500, 6, 9000), landMaterial);
+      land.position.set(this.harborShoreX + 2250, this.harborLandTopY - 3, 0);
+      land.name = 'harbor-land';
+      this.group.add(land);
+
       const waterMaterial = this.adoptMaterial(
         new THREE.MeshStandardMaterial({
           color: '#031827',
@@ -2128,12 +2466,18 @@ export class TrackView {
         }),
       );
       const sails = new THREE.InstancedMesh(sailGeometry, sailMaterial, 12);
+      masts.name = 'yacht-masts';
+      sails.name = 'yacht-sails';
+      hulls.name = 'yacht-hulls';
+      cabins.name = 'yacht-cabins';
       const dummy = new THREE.Object3D();
       let placed = 0;
       let mastIndex = 0;
       for (let attempt = 0; attempt < 260 && placed < yachtCount; attempt++) {
         const x = THREE.MathUtils.lerp(minX, maxX, rand());
         const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
+        if (x > this.harborShoreX - 60) continue;
+        if (!this.isSafePropLocation(x, z, 6.0)) continue;
         if (distToTrack(x, z) < 70) continue;
         const length = 7 + rand() * 11;
         const yaw = rand() * Math.PI * 2;
@@ -2196,14 +2540,25 @@ export class TrackView {
       );
       const palmDummy = new THREE.Object3D();
       const frondColor = new THREE.Color();
+      palmTrunks.name = 'palm-trunks';
+      fronds.name = 'palm-fronds';
       let palmIndex = 0;
       let frondIndex = 0;
       for (let station = 0; station < palmStations; station++) {
-        const side = station % 2 === 0 ? 1 : -1;
         const frame = this.path.frameAt((station * 46 + 16) / this.path.length);
-        const lateral = side * (this.path.halfWidth + 13.5);
-        const base = frame.position.clone().addScaledVector(frame.right, lateral);
-        base.y += lateral * Math.tan(frame.bank) - 0.25;
+        const preferred = station % 2 === 0 ? 1 : -1;
+        let base: THREE.Vector3 | null = null;
+        for (const side of [preferred, -preferred] as const) {
+          const lateral = side * (this.path.halfWidth + 13.5);
+          const candidate = frame.position.clone().addScaledVector(frame.right, lateral);
+          if (candidate.x <= this.harborShoreX + 12) continue;
+          if (!this.isSafePropLocation(candidate.x, candidate.z, 4.5)) continue;
+          candidate.y = Math.max(this.harborLandTopY, this.roadsideY(frame, lateral));
+          base = candidate;
+          break;
+        }
+        if (!base) continue;
+
         const height = 6 + rand() * 3.8;
         palmDummy.position.set(base.x, base.y + height / 2, base.z);
         palmDummy.rotation.set(0, rand() * Math.PI, 0);
@@ -2278,13 +2633,26 @@ export class TrackView {
     this.cityMaterialB = materialB;
 
     const scenery = this.config.scenery ?? 'city';
+    const buildingBaseY = scenery === 'harbor' ? this.harborLandTopY : GROUND_Y;
     const count =
       scenery === 'forest' ? 22 : scenery === 'mountain' ? 18 : scenery === 'harbor' ? 70 : 110;
     const meshA = new THREE.InstancedMesh(geometry, materialA, Math.ceil(count / 2));
     const meshB = new THREE.InstancedMesh(geometry, materialB, Math.ceil(count / 2));
+    meshA.name = 'city-buildings-a';
+    meshB.name = 'city-buildings-b';
+    const foundationMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#22262c',
+        roughness: 0.96,
+        metalness: 0.04,
+      }),
+    );
+    const foundations = new THREE.InstancedMesh(geometry, foundationMaterial, count);
+    foundations.name = 'city-foundations';
     const dummy = new THREE.Object3D();
     let indexA = 0;
     let indexB = 0;
+    let foundationIndex = 0;
     let seed = 88213;
     const rand = (): number => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -2296,19 +2664,14 @@ export class TrackView {
       attempts++;
       const x = THREE.MathUtils.lerp(bbox.min.x, bbox.max.x, rand());
       const z = THREE.MathUtils.lerp(bbox.min.z, bbox.max.z, rand());
-      let nearest = Infinity;
-      for (const p of coarse) {
-        const dx = x - p.x;
-        const dz = z - p.z;
-        const d = dx * dx + dz * dz;
-        if (d < nearest) nearest = d;
-      }
-      if (nearest < 62 * 62) continue;
+      if (scenery === 'harbor' && x < this.harborShoreX + 35) continue;
       const width = 14 + rand() * 26;
       const depth = 14 + rand() * 26;
+      if (!this.isSafePropLocation(x, z, 8 + Math.max(width, depth) * 0.6)) continue;
       const height = 24 + Math.pow(rand(), 1.8) * 125;
-      dummy.position.set(x, GROUND_Y + height / 2, z);
-      dummy.rotation.set(0, rand() * Math.PI, 0);
+      const yaw = rand() * Math.PI;
+      dummy.position.set(x, buildingBaseY + height / 2, z);
+      dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(width, height, depth);
       dummy.updateMatrix();
       if ((indexA + indexB) % 2 === 0 && indexA < meshA.count) {
@@ -2318,12 +2681,22 @@ export class TrackView {
       } else if (indexA < meshA.count) {
         meshA.setMatrixAt(indexA++, dummy.matrix);
       }
+
+      // Eight-metre concrete foundation keeps the tower rooted into the
+      // landscape (or the harbour quay) even on sloped ground.
+      dummy.position.set(x, buildingBaseY - 4, z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(width + 1.5, 8, depth + 1.5);
+      dummy.updateMatrix();
+      foundations.setMatrixAt(foundationIndex++, dummy.matrix);
     }
     meshA.count = indexA;
     meshB.count = indexB;
+    foundations.count = foundationIndex;
     meshA.instanceMatrix.needsUpdate = true;
     meshB.instanceMatrix.needsUpdate = true;
-    this.group.add(meshA, meshB);
+    foundations.instanceMatrix.needsUpdate = true;
+    this.group.add(meshA, meshB, foundations);
 
     // Rooftop beacons
     const beaconGeometry = new THREE.BoxGeometry(1, 1, 1);
@@ -2368,6 +2741,7 @@ export class TrackView {
       }),
     );
     const tires = new THREE.InstancedMesh(tireGeometry, tireMaterial, capacity);
+    tires.name = 'tire-barriers';
     const dummy = new THREE.Object3D();
     const axis = new THREE.Vector3(0, 0, 1);
     const red = new THREE.Color('#d72b3f');
@@ -2380,7 +2754,8 @@ export class TrackView {
       for (const side of [-1, 1] as const) {
         const lateral = side * (half + 2.25);
         const base = frame.position.clone().addScaledVector(frame.right, lateral);
-        base.y += lateral * Math.tan(frame.bank) + 0.2;
+        if (!this.isSafePropLocation(base.x, base.z, 0.8)) continue;
+        base.y = this.roadsideY(frame, lateral) + 0.05;
         for (let level = 0; level < levels; level++) {
           dummy.position.set(base.x, base.y + level * 0.25, base.z);
           dummy.quaternion.setFromUnitVectors(axis, frame.right);
@@ -2403,30 +2778,51 @@ export class TrackView {
     const { path } = this;
     const half = path.halfWidth;
     const progressList = [0.035, 0.19, 0.36, 0.53, 0.69, 0.84];
-    const frames: {
+    const placements: {
       center: THREE.Vector3;
       outward: THREE.Vector3;
       tangent: THREE.Vector3;
       yaw: number;
-      side: number;
+      baseY: number;
     }[] = [];
     for (let i = 0; i < progressList.length; i++) {
-      const progress = progressList[i]!;
-      const frame = path.frameAt(progress);
-      const side = i % 2 === 0 ? 1 : -1;
-      const outward = frame.right.clone().multiplyScalar(side);
-      const center = frame.position
-        .clone()
-        .addScaledVector(outward, half + 18);
-      center.y +=
-        (half + 18) * Math.tan(frame.bank) + 0.2;
-      frames.push({
-        center,
-        outward,
-        tangent: frame.flatTangent.clone(),
-        yaw: Math.atan2(frame.flatTangent.x, frame.flatTangent.z),
-        side,
-      });
+      const frame = path.frameAt(progressList[i]!);
+      const preferred = i % 2 === 0 ? 1 : -1;
+      for (const side of [preferred, -preferred] as const) {
+        const outward = frame.right.clone().multiplyScalar(side);
+        const lateral = side * (half + 26);
+        const center = frame.position.clone().addScaledVector(frame.right, lateral);
+        const tangent = frame.flatTangent.clone();
+        if (this.config.scenery === 'harbor' && center.x < this.harborShoreX + 30) {
+          continue;
+        }
+        let safe = true;
+        for (const along of [-12, -6, 0, 6, 12]) {
+          for (const off of [-5, 0, 5]) {
+            const x = center.x + tangent.x * along + outward.x * off;
+            const z = center.z + tangent.z * along + outward.z * off;
+            if (!this.isSafePropLocation(x, z, 8.0)) {
+              safe = false;
+              break;
+            }
+          }
+          if (!safe) break;
+        }
+        if (!safe) continue;
+        const baseY =
+          this.config.scenery === 'harbor'
+            ? this.harborLandTopY
+            : this.roadsideY(frame, lateral);
+        center.y = baseY;
+        placements.push({
+          center,
+          outward,
+          tangent,
+          yaw: Math.atan2(tangent.x, tangent.z),
+          baseY,
+        });
+        break;
+      }
     }
 
     const box = new THREE.BoxGeometry(1, 1, 1);
@@ -2451,19 +2847,33 @@ export class TrackView {
         metalness: 0.72,
       }),
     );
+    const foundationMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#24282d',
+        roughness: 0.94,
+        metalness: 0.06,
+      }),
+    );
     const crowdMaterial = this.adoptMaterial(
       new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
     );
-    const tiers = new THREE.InstancedMesh(box, tierMaterial, frames.length * 5);
-    const roofs = new THREE.InstancedMesh(box, roofMaterial, frames.length);
-    const supports = new THREE.InstancedMesh(box, supportMaterial, frames.length * 2);
-    const crowd = new THREE.InstancedMesh(box, crowdMaterial, frames.length * 5 * 7);
+    const tiers = new THREE.InstancedMesh(box, tierMaterial, placements.length * 5);
+    const roofs = new THREE.InstancedMesh(box, roofMaterial, placements.length);
+    const supports = new THREE.InstancedMesh(box, supportMaterial, placements.length * 2);
+    const foundations = new THREE.InstancedMesh(box, foundationMaterial, placements.length);
+    const crowd = new THREE.InstancedMesh(box, crowdMaterial, placements.length * 5 * 7);
+    tiers.name = 'grandstand-tiers';
+    roofs.name = 'grandstand-roofs';
+    supports.name = 'grandstand-supports';
+    foundations.name = 'grandstand-foundations';
+    crowd.name = 'grandstand-crowd';
     const dummy = new THREE.Object3D();
     const tierColor = new THREE.Color();
     const crowdColor = new THREE.Color();
     let tierIndex = 0;
     let roofIndex = 0;
     let supportIndex = 0;
+    let foundationIndex = 0;
     let crowdIndex = 0;
     let seed = 55123;
     const rand = (): number => {
@@ -2471,12 +2881,21 @@ export class TrackView {
       return seed / 4294967296;
     };
 
-    for (const stand of frames) {
+    for (const stand of placements) {
+      // Concrete plinth extends 8 m below the stand and roots it into any slope.
+      const foundationCenter = stand.center.clone().addScaledVector(stand.outward, 2.5);
+      foundationCenter.y = stand.baseY - 4;
+      dummy.position.copy(foundationCenter);
+      dummy.rotation.set(0, stand.yaw, 0);
+      dummy.scale.set(10, 8, 30);
+      dummy.updateMatrix();
+      foundations.setMatrixAt(foundationIndex++, dummy.matrix);
+
       for (let tier = 0; tier < 5; tier++) {
         const center = stand.center
           .clone()
           .addScaledVector(stand.outward, tier * 1.12);
-        center.y += 0.32 + tier * 0.58;
+        center.y = stand.baseY + 0.32 + tier * 0.58;
         dummy.position.copy(center);
         dummy.rotation.set(0, stand.yaw, 0);
         dummy.scale.set(1.3, 0.56, 27);
@@ -2487,8 +2906,7 @@ export class TrackView {
 
         for (let person = 0; person < 7; person++) {
           const offset = (rand() - 0.5) * 24;
-          const along = stand.tangent.clone().multiplyScalar(offset);
-          const p = center.clone().add(along);
+          const p = center.clone().addScaledVector(stand.tangent, offset);
           p.y += 0.46;
           p.addScaledVector(stand.outward, 0.2);
           dummy.position.copy(p);
@@ -2501,7 +2919,7 @@ export class TrackView {
         }
       }
       const roofCenter = stand.center.clone().addScaledVector(stand.outward, 3.2);
-      roofCenter.y += 4.15;
+      roofCenter.y = stand.baseY + 4.15;
       dummy.position.copy(roofCenter);
       dummy.rotation.set(0, stand.yaw, 0);
       dummy.scale.set(8.2, 0.2, 30);
@@ -2513,7 +2931,7 @@ export class TrackView {
           .clone()
           .addScaledVector(stand.outward, 5.6)
           .addScaledVector(stand.tangent, end * 12);
-        support.y += 2.1;
+        support.y = stand.baseY + 2.1;
         dummy.position.copy(support);
         dummy.rotation.set(0, stand.yaw, 0);
         dummy.scale.set(0.25, 4.2, 0.25);
@@ -2524,13 +2942,14 @@ export class TrackView {
     tiers.count = tierIndex;
     roofs.count = roofIndex;
     supports.count = supportIndex;
+    foundations.count = foundationIndex;
     crowd.count = crowdIndex;
-    for (const mesh of [tiers, roofs, supports, crowd]) {
+    for (const mesh of [tiers, roofs, supports, foundations, crowd]) {
       mesh.instanceMatrix.needsUpdate = true;
     }
     if (tiers.instanceColor) tiers.instanceColor.needsUpdate = true;
     if (crowd.instanceColor) crowd.instanceColor.needsUpdate = true;
-    this.group.add(tiers, roofs, supports, crowd);
+    this.group.add(tiers, roofs, supports, foundations, crowd);
   }
 
   private buildAdGantries(): void {
@@ -2553,10 +2972,31 @@ export class TrackView {
     const progresses = [0.13, 0.46, 0.79];
     for (let i = 0; i < progresses.length; i++) {
       const frame = path.frameAt(progresses[i]!);
+      const leftX = frame.position.x - frame.right.x * (half + 2.5);
+      const leftZ = frame.position.z - frame.right.z * (half + 2.5);
+      const rightX = frame.position.x + frame.right.x * (half + 2.5);
+      const rightZ = frame.position.z + frame.right.z * (half + 2.5);
+      if (
+        !this.isSafePropLocation(leftX, leftZ, 0.6) ||
+        !this.isSafePropLocation(rightX, rightZ, 0.6)
+      ) {
+        continue;
+      }
+      if (
+        this.config.scenery === 'harbor' &&
+        (leftX < this.harborShoreX + 1 || rightX < this.harborShoreX + 1)
+      ) {
+        continue;
+      }
       const gate = new THREE.Group();
-      gate.position.copy(frame.position);
+      const pillarBaseY = Math.min(
+        this.roadsideY(frame, -(half + 2.5)),
+        this.roadsideY(frame, half + 2.5),
+      );
+      gate.position.set(frame.position.x, pillarBaseY, frame.position.z);
       const basis = new THREE.Matrix4().makeBasis(frame.right, UP, frame.flatTangent);
       gate.quaternion.setFromRotationMatrix(basis);
+      gate.name = 'ad-gantry';
       for (const side of [-1, 1] as const) {
         const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.62, 7.2, 0.62), dark);
         pillar.position.set(side * (half + 2.5), 3.6, 0);
@@ -2661,19 +3101,24 @@ export class TrackView {
       for (const distance of [150, 100, 50]) {
         const progress = path.wrapProgress((entry * path.stepLength - distance) / path.length);
         const frame = path.frameAt(progress);
+        const localX = side * (half + 3.2);
+        const worldX = frame.position.x + frame.right.x * localX;
+        const worldZ = frame.position.z + frame.right.z * localX;
+        if (!this.isSafePropLocation(worldX, worldZ, 0.8)) continue;
         const group = new THREE.Group();
-        group.position.copy(frame.position);
+        group.position.set(frame.position.x, this.roadsideY(frame, localX), frame.position.z);
         const basis = new THREE.Matrix4().makeBasis(frame.right, UP, frame.flatTangent);
         group.quaternion.setFromRotationMatrix(basis);
 
         const post = new THREE.Mesh(postGeometry, postMaterial);
-        post.position.set(side * (half + 3.2), 1.2, 0);
+        post.position.set(localX, 1.2, 0);
         group.add(post);
 
         const board = new THREE.Mesh(boardGeometry, boardMaterials.get(distance)!);
-        board.position.set(side * (half + 3.2), 2.35, 0.02);
+        board.position.set(localX, 2.35, 0.02);
         board.rotation.y = Math.PI;
         group.add(board);
+        group.name = 'brake-board';
         this.group.add(group);
       }
     }
@@ -2697,6 +3142,9 @@ export class TrackView {
     const poles = new THREE.InstancedMesh(poleGeometry, poleMaterial, count);
     const arms = new THREE.InstancedMesh(armGeometry, poleMaterial, count);
     const glows = new THREE.InstancedMesh(glowGeometry, glowMaterial, count);
+    poles.name = 'street-light-poles';
+    arms.name = 'street-light-arms';
+    glows.name = 'street-light-heads';
     const dummy = new THREE.Object3D();
     let index = 0;
     for (let d = 0; d < path.length - 6; d += spacing) {
@@ -2705,7 +3153,8 @@ export class TrackView {
       for (const side of [-1, 1] as const) {
         const lateral = side * (half + 2.9);
         const p = frame.position.clone().addScaledVector(frame.right, lateral);
-        p.y += lateral * Math.tan(frame.bank);
+        if (!this.isSafePropLocation(p.x, p.z, 0.5)) continue;
+        p.y = this.roadsideY(frame, lateral);
         dummy.position.set(p.x, p.y + 3.2, p.z);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, 1, 1);
@@ -2886,6 +3335,11 @@ export class TrackView {
               : '#19231f',
       );
     }
+    if (this.harborLandMaterial) {
+      this.harborLandMaterial.color.set(
+        daylight ? '#a4b08b' : sunset ? '#b79a70' : wet ? '#2b3335' : '#1c2731',
+      );
+    }
 
     if (this.wetMaterial) {
       this.wetMaterial.opacity = wet ? 0.18 : 0;
@@ -2906,6 +3360,178 @@ export class TrackView {
       const material = pad.mesh.material as THREE.MeshBasicMaterial;
       material.opacity = 0.62 + Math.sin(time * 4.2 + i * 1.7) * 0.28;
     }
+  }
+
+  /**
+   * Full-loop sanity audit used by the visual QA pass. It checks every terrain
+   * vertex against the lowest nearby road, samples the asphalt ribbon for
+   * terrain overhangs, and re-validates every instanced prop and support column.
+   */
+  auditGeometry(coverageSamples = 60): {
+    terrainVertices: number;
+    terrainVerticesAboveRoad: number;
+    terrainRoadSamples: number;
+    terrainOverRoadRays: number;
+    treeOnRoad: number;
+    palmOnRoad: number;
+    palmInSea: number;
+    buildingOnRoad: number;
+    buildingFootprintInSea: number;
+    standOnRoad: number;
+    standInSea: number;
+    tireOnRoad: number;
+    lightOnRoad: number;
+    hillOnRoad: number;
+    supportOnLowerRoad: number;
+    sidePierOnLowerRoad: number;
+    portalColumnOnRoad: number;
+  } {
+    const half = this.path.halfWidth;
+    const dummy = new THREE.Object3D();
+    const matrix = new THREE.Matrix4();
+    const result = {
+      terrainVertices: 0,
+      terrainVerticesAboveRoad: 0,
+      terrainRoadSamples: 0,
+      terrainOverRoadRays: 0,
+      treeOnRoad: 0,
+      palmOnRoad: 0,
+      palmInSea: 0,
+      buildingOnRoad: 0,
+      buildingFootprintInSea: 0,
+      standOnRoad: 0,
+      standInSea: 0,
+      tireOnRoad: 0,
+      lightOnRoad: 0,
+      hillOnRoad: 0,
+      supportOnLowerRoad: 0,
+      sidePierOnLowerRoad: 0,
+      portalColumnOnRoad: 0,
+    };
+
+    for (const shoulder of this.terrainShoulders) {
+      const attribute = shoulder.geometry.getAttribute('position');
+      for (let i = 0; i < attribute.count; i++) {
+        const x = attribute.getX(i);
+        const z = attribute.getZ(i);
+        const floor = this.clearance.lowestRoadY(x, z, half + 6.0);
+        if (floor === null) continue;
+        result.terrainVertices++;
+        if (attribute.getY(i) > floor - 0.6 + 0.015) result.terrainVerticesAboveRoad++;
+      }
+    }
+
+    const iterate = (
+      name: string,
+      visit: (position: THREE.Vector3, scale: THREE.Vector3) => void,
+    ): void => {
+      const object = this.group.getObjectByName(name);
+      if (!(object instanceof THREE.InstancedMesh)) return;
+      for (let i = 0; i < object.count; i++) {
+        object.getMatrixAt(i, matrix);
+        matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+        visit(dummy.position, dummy.scale);
+      }
+    };
+
+    for (const name of ['conifer-trunks', 'sakura-trunks']) {
+      iterate(name, (position) => {
+        if (!this.isSafePropLocation(position.x, position.z, 4.5)) result.treeOnRoad++;
+      });
+    }
+    iterate('palm-trunks', (position) => {
+      if (!this.isSafePropLocation(position.x, position.z, 4.5)) result.palmOnRoad++;
+      if (this.config.scenery === 'harbor' && position.x <= this.harborShoreX + 1) {
+        result.palmInSea++;
+      }
+    });
+    for (const name of ['city-buildings-a', 'city-buildings-b']) {
+      iterate(name, (position, scale) => {
+        if (
+          !this.isSafePropLocation(
+            position.x,
+            position.z,
+            8 + Math.max(scale.x, scale.z) * 0.6,
+          )
+        ) {
+          result.buildingOnRoad++;
+        }
+        if (
+          this.config.scenery === 'harbor' &&
+          position.x - scale.x * 0.5 <= this.harborShoreX + 1
+        ) {
+          result.buildingFootprintInSea++;
+        }
+      });
+    }
+    iterate('grandstand-foundations', (position) => {
+      if (!this.isSafePropLocation(position.x, position.z, 8.0)) result.standOnRoad++;
+      if (this.config.scenery === 'harbor' && position.x < this.harborShoreX + 1) {
+        result.standInSea++;
+      }
+    });
+    iterate('tire-barriers', (position) => {
+      if (!this.isSafePropLocation(position.x, position.z, 0.8)) result.tireOnRoad++;
+    });
+    iterate('street-light-poles', (position) => {
+      if (!this.isSafePropLocation(position.x, position.z, 0.5)) result.lightOnRoad++;
+    });
+    iterate('terrain-hills', (position, scale) => {
+      if (
+        !this.isSafePropLocation(
+          position.x,
+          position.z,
+          8 + Math.max(scale.x, scale.z) * 0.55,
+        )
+      ) {
+        result.hillOnRoad++;
+      }
+    });
+    iterate('support-pillars', (position, scale) => {
+      const top = position.y + scale.y / 2;
+      if (this.clearance.nearestLowerRoad(position.x, position.z, half + 3, top)) {
+        result.supportOnLowerRoad++;
+      }
+    });
+    iterate('bridge-side-piers', (position, scale) => {
+      const top = position.y + scale.y / 2;
+      if (this.clearance.nearestLowerRoad(position.x, position.z, half + 3, top)) {
+        result.sidePierOnLowerRoad++;
+      }
+    });
+    const portalProbe = new THREE.Vector3();
+    this.group.traverse((object) => {
+      if (object.name !== 'portal-frame') return;
+      const beamBottomY = object.userData.beamBottomY as number;
+      for (const child of object.children) {
+        if (child.name !== 'portal-column') continue;
+        child.getWorldPosition(portalProbe);
+        if (!this.clearance.isClearBelow(portalProbe.x, portalProbe.z, 3.0, beamBottomY)) {
+          result.portalColumnOnRoad++;
+        }
+      }
+    });
+
+    // Dense visual ray sample: no terrain surface may sit above any asphalt
+    // sample across the full lap.
+    const raycaster = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const origin = new THREE.Vector3();
+    const step = Math.max(2, Math.floor(this.path.count / Math.max(8, coverageSamples)));
+    for (let i = 0; i < this.path.count; i += step) {
+      const frame = this.path.frames[i]!;
+      for (const lateral of [-half + 0.6, 0, half - 0.6]) {
+        const p = frame.position.clone().addScaledVector(frame.right, lateral);
+        const surfaceY = frame.position.y + lateral * Math.tan(frame.bank);
+        origin.set(p.x, surfaceY + 35, p.z);
+        raycaster.set(origin, down);
+        raycaster.far = 80;
+        const hit = raycaster.intersectObjects(this.terrainShoulders, false)[0];
+        result.terrainRoadSamples++;
+        if (hit && hit.point.y > surfaceY + 0.08) result.terrainOverRoadRays++;
+      }
+    }
+    return result;
   }
 
   /** World-space minimap outline plus bounds. */
