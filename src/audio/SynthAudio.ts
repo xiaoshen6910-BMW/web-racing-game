@@ -27,6 +27,8 @@ export class SynthAudio {
   private nitroGain: GainNode | null = null;
   private nitroFilter: BiquadFilterNode | null = null;
   private roadGain: GainNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private sirenActive = false;
   private noiseBuffer: AudioBuffer | null = null;
   private started = false;
   private racing = false;
@@ -178,6 +180,33 @@ export class SynthAudio {
     roadNoise.connect(roadFilter);
     roadNoise.start();
     this.roadGain = roadGain;
+
+    // Pursuit siren: a sawtooth wail with a low-frequency pitch LFO.
+    const sirenGain = context.createGain();
+    sirenGain.gain.value = 0;
+    sirenGain.connect(master);
+    const sirenOsc = context.createOscillator();
+    sirenOsc.type = 'sawtooth';
+    sirenOsc.frequency.value = 680;
+    const sirenLfo = context.createOscillator();
+    sirenLfo.type = 'sine';
+    sirenLfo.frequency.value = 1.35;
+    const sirenLfoGain = context.createGain();
+    sirenLfoGain.gain.value = 210;
+    sirenOsc.connect(sirenGain);
+    sirenLfo.connect(sirenLfoGain);
+    sirenLfoGain.connect(sirenOsc.frequency);
+    sirenOsc.start();
+    sirenLfo.start();
+    this.sirenGain = sirenGain;
+  }
+
+  setSiren(active: boolean): void {
+    if (this.sirenActive === active) return;
+    this.sirenActive = active;
+    if (this.context && this.sirenGain) {
+      this.sirenGain.gain.setTargetAtTime(active ? 0.032 : 0, this.context.currentTime, 0.08);
+    }
   }
 
   update(state: EngineAudioState): void {

@@ -1,9 +1,16 @@
 import type {
   BestLapRecord,
+  ChampionshipState,
+  DailyBounty,
+  FlameColor,
   GhostFrame,
   PlayerSaveData,
   PlayerUpgrades,
+  ProTuningConfig,
   UpgradeKeyLike,
+  VisualCustomConfig,
+  WeatherType,
+  WheelStyle,
 } from '../types/game';
 import {
   CARS,
@@ -15,9 +22,37 @@ import {
 
 const SAVE_KEY = 'neon-velocity-save-v1';
 
+const DEFAULT_VISUAL: VisualCustomConfig = {
+  bodyColor: '#ff8a00',
+  underglowColor: '#00f0ff',
+  wheelStyle: 'MULTI_SPOKE',
+  flameColor: 'CYAN_BLUE',
+};
+
+const DEFAULT_TUNING: ProTuningConfig = {
+  gripVsDrift: 0,
+  accelVsTopSpeed: 0,
+};
+
+const DEFAULT_CHAMPIONSHIP: ChampionshipState = {
+  tier: 'ROOKIE',
+  currentRound: 0,
+  standings: {},
+};
+
 function clampUpgradeLevel(value: unknown): number {
   const level = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 1;
   return Math.min(MAX_UPGRADE_LEVEL, Math.max(1, level));
+}
+
+function clampTuning(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(1, Math.max(-1, value))
+    : 0;
+}
+
+function isColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 }
 
 function isGhostFrameArray(value: unknown): value is GhostFrame[] {
@@ -34,10 +69,118 @@ function isGhostFrameArray(value: unknown): value is GhostFrame[] {
   });
 }
 
+function isWeather(value: unknown): value is WeatherType {
+  return value === 'SUNSET_CLEAR' || value === 'MIDNIGHT_NEON' || value === 'HEAVY_RAIN';
+}
+
+function isWheelStyle(value: unknown): value is WheelStyle {
+  return value === 'SPOKE_5' || value === 'MULTI_SPOKE' || value === 'AERO_DISC';
+}
+
+function isFlameColor(value: unknown): value is FlameColor {
+  return (
+    value === 'CYAN_BLUE' ||
+    value === 'NEON_PURPLE' ||
+    value === 'SOLAR_GOLD' ||
+    value === 'TOXIC_GREEN'
+  );
+}
+
+function sanitizeVisual(value: unknown, fallbackColor: string): VisualCustomConfig {
+  const source = value && typeof value === 'object' ? (value as Partial<VisualCustomConfig>) : {};
+  return {
+    bodyColor: isColor(source.bodyColor) ? source.bodyColor : fallbackColor,
+    underglowColor:
+      source.underglowColor === 'NONE' || isColor(source.underglowColor)
+        ? source.underglowColor
+        : DEFAULT_VISUAL.underglowColor,
+    wheelStyle: isWheelStyle(source.wheelStyle) ? source.wheelStyle : DEFAULT_VISUAL.wheelStyle,
+    flameColor: isFlameColor(source.flameColor) ? source.flameColor : DEFAULT_VISUAL.flameColor,
+  };
+}
+
+function sanitizeTuning(value: unknown): ProTuningConfig {
+  const source = value && typeof value === 'object' ? (value as Partial<ProTuningConfig>) : {};
+  return {
+    gripVsDrift: clampTuning(source.gripVsDrift),
+    accelVsTopSpeed: clampTuning(source.accelVsTopSpeed),
+  };
+}
+
+function sanitizeBounties(value: unknown): DailyBounty[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is DailyBounty => {
+    if (!entry || typeof entry !== 'object') return false;
+    const bounty = entry as DailyBounty;
+    return (
+      typeof bounty.id === 'string' &&
+      typeof bounty.dateKey === 'string' &&
+      typeof bounty.descriptionZh === 'string' &&
+      typeof bounty.descriptionEn === 'string' &&
+      (bounty.type === 'DRIFT_TIME' ||
+        bounty.type === 'WIN_RACE' ||
+        bounty.type === 'NEAR_MISS' ||
+        bounty.type === 'NO_NITRO_WIN') &&
+      Number.isFinite(bounty.targetValue) &&
+      Number.isFinite(bounty.currentValue) &&
+      Number.isFinite(bounty.rewardCoins)
+    );
+  }).map((bounty) => ({
+    ...bounty,
+    targetValue: Math.max(1, Math.floor(bounty.targetValue)),
+    currentValue: Math.max(0, Math.floor(bounty.currentValue)),
+    rewardCoins: Math.max(1, Math.floor(bounty.rewardCoins)),
+    claimed: Boolean(bounty.claimed),
+  }));
+}
+
+function sanitizeChampionship(value: unknown): ChampionshipState {
+  const source = value && typeof value === 'object' ? (value as Partial<ChampionshipState>) : {};
+  const tier =
+    source.tier === 'MASTER' || source.tier === 'LEGEND' || source.tier === 'ROOKIE'
+      ? source.tier
+      : DEFAULT_CHAMPIONSHIP.tier;
+  const standings: { [id: string]: number } = {};
+  if (source.standings && typeof source.standings === 'object') {
+    for (const [id, points] of Object.entries(source.standings)) {
+      if (typeof points === 'number' && Number.isFinite(points)) {
+        standings[id] = Math.max(0, Math.floor(points));
+      }
+    }
+  }
+  return {
+    tier,
+    currentRound: Math.min(2, Math.max(0, Math.floor(Number(source.currentRound) || 0))),
+    standings,
+  };
+}
+
+function sanitizeGhostChallenges(value: unknown): PlayerSaveData['ghostChallenges'] {
+  const output: PlayerSaveData['ghostChallenges'] = {};
+  if (!value || typeof value !== 'object') return output;
+  for (const [trackId, entry] of Object.entries(value)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Partial<BestLapRecord & { label?: string }>;
+    if (
+      typeof record.timeMs === 'number' &&
+      record.timeMs > 0 &&
+      isGhostFrameArray(record.ghostFrames) &&
+      record.ghostFrames.length >= 2
+    ) {
+      output[trackId] = {
+        timeMs: Math.round(record.timeMs),
+        ghostFrames: record.ghostFrames,
+        label: typeof record.label === 'string' ? record.label.slice(0, 40) : undefined,
+      };
+    }
+  }
+  return output;
+}
+
 /**
  * Persistent player profile.
- * The save shape follows PlayerSaveData exactly, so coins, unlocks,
- * upgrades and ghost records survive page refreshes.
+ * V2 fields are merged over the V1 shape; V1 coins, unlocks, upgrades and best
+ * laps are never discarded when the newer fields are introduced.
  */
 export class SaveManager {
   private data: PlayerSaveData;
@@ -58,6 +201,15 @@ export class SaveManager {
       selectedColor: CARS[0]!.primaryColor,
       upgrades,
       bestLapRecords: {},
+      weather: 'MIDNIGHT_NEON',
+      visualCustom: {
+        ...DEFAULT_VISUAL,
+        bodyColor: CARS[0]!.primaryColor,
+      },
+      proTuning: { ...DEFAULT_TUNING },
+      dailyBounties: [],
+      championship: { ...DEFAULT_CHAMPIONSHIP, standings: {} },
+      ghostChallenges: {},
     };
   }
 
@@ -68,18 +220,28 @@ export class SaveManager {
       const parsed = JSON.parse(raw) as Partial<PlayerSaveData>;
       if (!parsed || typeof parsed !== 'object') return this.createDefault();
       const base = this.createDefault();
+      const selectedColor = isColor(parsed.selectedColor)
+        ? parsed.selectedColor
+        : base.selectedColor;
       return {
         coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.floor(parsed.coins) : 0,
         unlockedCars: Array.isArray(parsed.unlockedCars)
           ? parsed.unlockedCars.filter((id): id is string => typeof id === 'string')
           : base.unlockedCars,
-        selectedCarId: typeof parsed.selectedCarId === 'string' ? parsed.selectedCarId : base.selectedCarId,
-        selectedColor: typeof parsed.selectedColor === 'string' ? parsed.selectedColor : base.selectedColor,
+        selectedCarId:
+          typeof parsed.selectedCarId === 'string' ? parsed.selectedCarId : base.selectedCarId,
+        selectedColor,
         upgrades: parsed.upgrades && typeof parsed.upgrades === 'object' ? parsed.upgrades : base.upgrades,
         bestLapRecords:
           parsed.bestLapRecords && typeof parsed.bestLapRecords === 'object'
             ? parsed.bestLapRecords
             : base.bestLapRecords,
+        weather: isWeather(parsed.weather) ? parsed.weather : base.weather,
+        visualCustom: sanitizeVisual(parsed.visualCustom, selectedColor),
+        proTuning: sanitizeTuning(parsed.proTuning),
+        dailyBounties: sanitizeBounties(parsed.dailyBounties),
+        championship: sanitizeChampionship(parsed.championship),
+        ghostChallenges: sanitizeGhostChallenges(parsed.ghostChallenges),
       };
     } catch {
       return this.createDefault();
@@ -110,7 +272,7 @@ export class SaveManager {
     ) {
       this.data.selectedCarId = this.data.unlockedCars[0] ?? CARS[0]!.id;
     }
-    if (!/^#[0-9a-f]{6}$/i.test(this.data.selectedColor)) {
+    if (!isColor(this.data.selectedColor)) {
       this.data.selectedColor = CARS[0]!.primaryColor;
     }
     if (!this.data.bestLapRecords || typeof this.data.bestLapRecords !== 'object') {
@@ -128,6 +290,16 @@ export class SaveManager {
         delete this.data.bestLapRecords[trackId];
       }
     }
+    if (!isWeather(this.data.weather)) {
+      this.data.weather = 'MIDNIGHT_NEON';
+    }
+    this.data.visualCustom = sanitizeVisual(this.data.visualCustom, this.data.selectedColor);
+    // Keep the legacy paint field and the V2 paint field in sync.
+    this.data.visualCustom.bodyColor = this.data.selectedColor;
+    this.data.proTuning = sanitizeTuning(this.data.proTuning);
+    this.data.dailyBounties = sanitizeBounties(this.data.dailyBounties);
+    this.data.championship = sanitizeChampionship(this.data.championship);
+    this.data.ghostChallenges = sanitizeGhostChallenges(this.data.ghostChallenges);
   }
 
   private write(): void {
@@ -158,6 +330,26 @@ export class SaveManager {
     return this.data.bestLapRecords;
   }
 
+  get weather(): WeatherType {
+    return this.data.weather;
+  }
+
+  get visualCustom(): Readonly<VisualCustomConfig> {
+    return this.data.visualCustom;
+  }
+
+  get proTuning(): Readonly<ProTuningConfig> {
+    return this.data.proTuning;
+  }
+
+  get dailyBounties(): readonly DailyBounty[] {
+    return this.data.dailyBounties;
+  }
+
+  get championship(): Readonly<ChampionshipState> {
+    return this.data.championship;
+  }
+
   isCarUnlocked(carId: string): boolean {
     return this.data.unlockedCars.includes(carId);
   }
@@ -185,8 +377,67 @@ export class SaveManager {
   }
 
   setSelectedColor(color: string): void {
-    if (!/^#[0-9a-f]{6}$/i.test(color)) return;
+    if (!isColor(color)) return;
     this.data.selectedColor = color;
+    this.data.visualCustom.bodyColor = color;
+    this.write();
+  }
+
+  setWeather(weather: WeatherType): void {
+    if (!isWeather(weather)) return;
+    this.data.weather = weather;
+    this.write();
+  }
+
+  setUnderglowColor(color: string): void {
+    if (color !== 'NONE' && !isColor(color)) return;
+    this.data.visualCustom.underglowColor = color;
+    this.write();
+  }
+
+  setWheelStyle(style: WheelStyle): void {
+    if (!isWheelStyle(style)) return;
+    this.data.visualCustom.wheelStyle = style;
+    this.write();
+  }
+
+  setFlameColor(color: FlameColor): void {
+    if (!isFlameColor(color)) return;
+    this.data.visualCustom.flameColor = color;
+    this.write();
+  }
+
+  setProTuning(tuning: ProTuningConfig): void {
+    this.data.proTuning = sanitizeTuning(tuning);
+    this.write();
+  }
+
+  setDailyBounties(bounties: DailyBounty[]): void {
+    this.data.dailyBounties = sanitizeBounties(bounties);
+    this.write();
+  }
+
+  setChampionship(state: ChampionshipState): void {
+    this.data.championship = sanitizeChampionship(state);
+    this.write();
+  }
+
+  getGhostChallenge(trackId: string): (BestLapRecord & { label?: string }) | null {
+    return this.data.ghostChallenges[trackId] ?? null;
+  }
+
+  setGhostChallenge(trackId: string, record: BestLapRecord & { label?: string }): void {
+    if (record.ghostFrames.length < 2) return;
+    this.data.ghostChallenges[trackId] = {
+      timeMs: Math.round(record.timeMs),
+      ghostFrames: record.ghostFrames,
+      label: record.label?.slice(0, 40),
+    };
+    this.write();
+  }
+
+  clearGhostChallenge(trackId: string): void {
+    delete this.data.ghostChallenges[trackId];
     this.write();
   }
 

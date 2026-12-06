@@ -12,6 +12,7 @@ import { VehiclePhysics } from './Physics';
 import { CarMesh } from './CarMesh';
 import { BotDriver, BOT_PROFILES } from '../ai/BotDriver';
 import type { BotSensor } from '../ai/BotDriver';
+import { PoliceBot } from '../ai/PoliceBot';
 import { GhostRecorder } from '../ai/GhostRecorder';
 import type { HudManager, MinimapCar } from '../ui/HudManager';
 import type { SynthAudio } from '../audio/SynthAudio';
@@ -34,6 +35,27 @@ export interface PlayerAwareness {
   blindRight: boolean;
 }
 
+export interface EliminationState {
+  seconds: number;
+  warning: boolean;
+  alive: number;
+  eliminated: boolean;
+}
+
+export interface DriftAttackState {
+  score: number;
+  combo: number;
+  progress: number;
+  active: boolean;
+}
+
+export interface PursuitState {
+  health: number;
+  checkpoints: number;
+  caught: boolean;
+  police: number;
+}
+
 interface Runner {
   id: string;
   name: string;
@@ -54,6 +76,8 @@ interface Runner {
   topSpeed: number;
   padCooldowns: number[];
   stuckTimer: number;
+  eliminated?: boolean;
+  isPolice?: boolean;
 }
 
 export interface RaceManagerOptions {
@@ -71,7 +95,14 @@ export interface RaceManagerOptions {
   onPhaseChange?: (phase: RacePhase) => void;
   onPlayerBoostPad?: () => void;
   onCarCollision?: (event: CarContactEvent) => void;
+  onElimination?: (event: {
+    position: THREE.Vector3;
+    name: string;
+    isPlayer: boolean;
+  }) => void;
   ghostEnabled?: boolean;
+  surfaceGrip?: number;
+  challengeGhost?: BestLapRecord | null;
 }
 
 const SECTORS = [0.25, 0.5, 0.75];
@@ -95,6 +126,11 @@ export class RaceManager {
   private readonly onPhaseChange?: (phase: RacePhase) => void;
   private readonly onPlayerBoostPad?: () => void;
   private readonly onCarCollision?: (event: CarContactEvent) => void;
+  private readonly onElimination?: (event: {
+    position: THREE.Vector3;
+    name: string;
+    isPlayer: boolean;
+  }) => void;
   private readonly totalLaps: number;
   private readonly minLapMs: number;
 
@@ -102,6 +138,7 @@ export class RaceManager {
   private readonly bots: Runner[] = [];
   private ghost: GhostRecorder | null = null;
   private ghostEnabled = true;
+  private readonly challengeGhost: BestLapRecord | null;
   private recordAtStart: BestLapRecord | null = null;
 
   private countdownRemaining = 0;
@@ -110,6 +147,21 @@ export class RaceManager {
   private wrongWayTimer = 0;
   private wrongWayCooldown = 0;
   private collisionCooldown = 0;
+  private eliminationTimer = 20;
+  private eliminationWarning = false;
+  private playerEliminated = false;
+  private driftScore = 0;
+  private driftCombo = 1;
+  private driftComboProgress = 0;
+  private driftGrace = 0;
+  private playerHealth = 100;
+  private pursuitCheckpoints = 0;
+  private caught = false;
+  private playerDamageCooldown = 0;
+  private driftSeconds = 0;
+  private nearMisses = 0;
+  private nitroUsed = false;
+  private nearMissCooldown = 0;
   private awareness: PlayerAwareness = {
     slipstream: false,
     blindLeft: false,
@@ -129,7 +181,9 @@ export class RaceManager {
     this.onPhaseChange = options.onPhaseChange;
     this.onPlayerBoostPad = options.onPlayerBoostPad;
     this.onCarCollision = options.onCarCollision;
+    this.onElimination = options.onElimination;
     this.ghostEnabled = options.ghostEnabled ?? true;
+    this.challengeGhost = options.challengeGhost ?? null;
     this.totalLaps = options.trackView.config.laps;
     // Sanity guard: no car can average 432 km/h (120 m/s) around a lap.
     this.minLapMs = (this.trackPath.length / 120) * 1000;
@@ -157,13 +211,22 @@ export class RaceManager {
     };
     this.runners.push(this.player);
 
-    if (this.mode === 'AI_RACE') {
+    if (
+      this.mode === 'AI_RACE' ||
+      this.mode === 'ELIMINATION' ||
+      this.mode === 'HOT_PURSUIT' ||
+      this.mode === 'CHAMPIONSHIP'
+    ) {
       this.createBots();
-    } else {
+    } else if (this.mode === 'TIME_TRIAL') {
       this.ghost = new GhostRecorder(this.trackPath, options.playerConfig);
       this.ghost.setEnabled(this.ghostEnabled);
       this.scene.add(this.ghost.body);
     }
+
+    const surfaceGrip = options.surfaceGrip ?? 1;
+    this.player.physics.setSurfaceGrip(surfaceGrip);
+    for (const bot of this.bots) bot.physics.setSurfaceGrip(surfaceGrip);
 
     this.hud.configure(this.trackView, this.mode);
   }
@@ -171,6 +234,7 @@ export class RaceManager {
   private createBots(): void {
     const halfWidth = this.trackPath.halfWidth;
     const lateral = Math.min(5, halfWidth - 3);
+    const police = this.mode === 'HOT_PURSUIT';
     const grid: { progress: number; lateral: number }[] = [
       { progress: 0.004, lateral: lateral },
       { progress: 0.0065, lateral: -lateral },
@@ -178,10 +242,16 @@ export class RaceManager {
       { progress: 0.009, lateral: -lateral },
       { progress: 0.009, lateral: lateral },
     ];
-    for (let i = 0; i < BOT_PROFILES.length; i++) {
-      const profile = BOT_PROFILES[i]!;
-      const botDriver = new BotDriver(profile, i);
-      const mesh = new CarMesh(botDriver.config, { detail: 'simple' });
+    const count = police ? 3 : BOT_PROFILES.length;
+    for (let i = 0; i < count; i++) {
+      const botDriver = police
+        ? new PoliceBot(i)
+        : new BotDriver(BOT_PROFILES[i]!, i);
+      const profile = botDriver.profile;
+      const mesh = new CarMesh(botDriver.config, {
+        detail: 'simple',
+        policeLights: police,
+      });
       const physics = new VehiclePhysics(this.trackPath, botDriver.config);
       this.scene.add(mesh.group, mesh.effectsRoot);
       const runner: Runner = {
@@ -204,6 +274,7 @@ export class RaceManager {
         topSpeed: 0,
         padCooldowns: [],
         stuckTimer: 0,
+        isPolice: police,
       };
       this.bots.push(runner);
       this.runners.push(runner);
@@ -228,6 +299,22 @@ export class RaceManager {
       this.mode === 'TIME_TRIAL' ? (this.recordAtStart?.timeMs ?? null) : null;
     this.hud.setBestLap(this.hudBestLapMs);
 
+    this.eliminationTimer = 20;
+    this.eliminationWarning = false;
+    this.playerEliminated = false;
+    this.driftScore = 0;
+    this.driftCombo = 1;
+    this.driftComboProgress = 0;
+    this.driftGrace = 0;
+    this.playerHealth = 100;
+    this.pursuitCheckpoints = 0;
+    this.caught = false;
+    this.playerDamageCooldown = 0;
+    this.driftSeconds = 0;
+    this.nearMisses = 0;
+    this.nitroUsed = false;
+    this.nearMissCooldown = 0;
+
     for (const runner of this.runners) {
       this.resetRunner(runner);
     }
@@ -235,7 +322,7 @@ export class RaceManager {
     this.player.mesh.resetEffects();
     for (const bot of this.bots) bot.mesh.resetEffects();
     this.ghost?.setEnabled(this.ghostEnabled);
-    this.ghost?.loadRecord(this.recordAtStart);
+    this.ghost?.loadRecord(this.challengeGhost ?? this.recordAtStart);
     this.ghost?.hide();
     this.awareness = { slipstream: false, blindLeft: false, blindRight: false };
     this.player.physics.setSlipstream(false);
@@ -249,16 +336,17 @@ export class RaceManager {
   private resetRunner(runner: Runner): void {
     const isPlayer = runner.isPlayer;
     const startProgress = isPlayer
-      ? this.mode === 'AI_RACE'
-        ? 0.004
+      ? this.mode === 'HOT_PURSUIT'
+        ? 0.022
         : 0.004
       : (this.botGrid[this.bots.indexOf(runner)]?.progress ?? 0.004);
     const startLateral = isPlayer
-      ? this.mode === 'AI_RACE'
+      ? this.mode === 'AI_RACE' || this.mode === 'HOT_PURSUIT'
         ? -Math.min(5, this.trackPath.halfWidth - 3)
         : 0
       : (this.botGrid[this.bots.indexOf(runner)]?.lateral ?? 0);
 
+    runner.eliminated = false;
     runner.physics.reset(startProgress, startLateral);
     runner.physics.finished = false;
     runner.lap = 1;
@@ -315,6 +403,9 @@ export class RaceManager {
 
     this.elapsed += dt;
     this.collisionCooldown = Math.max(0, this.collisionCooldown - dt);
+    this.playerDamageCooldown = Math.max(0, this.playerDamageCooldown - dt);
+    this.nearMissCooldown = Math.max(0, this.nearMissCooldown - dt);
+    if (playerInput.nitro) this.nitroUsed = true;
 
     // Slipstream is evaluated against the previous frame's rivals, then fed
     // into the player's physics before the next integration step.
@@ -325,13 +416,17 @@ export class RaceManager {
     const sensors = this.buildSensors();
     for (const bot of this.bots) {
       if (this.phase !== 'RACING') break;
-      if (!bot.bot) continue;
+      if (!bot.bot || bot.eliminated) continue;
       const input = bot.bot.getInput(dt, this.trackPath, this.botState(bot), sensors);
       this.updateRunner(bot, dt, input, false);
     }
 
+    if (this.player.physics.isDrifting) this.driftSeconds += dt;
+    this.detectNearMiss();
     this.resolveCarCollisions();
     this.awareness = this.computeAwareness();
+    this.updateModeState(dt);
+    if (this.phase !== 'RACING') return;
 
     if (this.ghost && this.phase === 'RACING') {
       const lapElapsedMs = Math.max(0, (this.elapsed - this.player.lapStart) * 1000);
@@ -375,6 +470,146 @@ export class RaceManager {
    * Slipstream: stay within 15 m of a rival directly ahead, with a compatible
    * heading. VehiclePhysics applies the +12% acceleration/top-speed bonus.
    */
+  private updateModeState(dt: number): void {
+    if (this.mode === 'ELIMINATION') {
+      this.updateElimination(dt);
+    } else if (this.mode === 'DRIFT_ATTACK') {
+      this.updateDriftAttack(dt);
+    } else if (this.mode === 'HOT_PURSUIT') {
+      if (this.playerHealth <= 0 && !this.caught) {
+        this.damagePlayer(0);
+      }
+    }
+  }
+
+  private updateElimination(dt: number): void {
+    const active = this.runners.filter((runner) => !runner.finished && !runner.eliminated);
+    if (active.length === 0) return;
+    let last = active[0]!;
+    for (const runner of active) {
+      const total = runner.lap + runner.physics.splineProgress;
+      const lastTotal = last.lap + last.physics.splineProgress;
+      if (total < lastTotal) last = runner;
+    }
+    this.eliminationWarning = last.isPlayer && this.eliminationTimer <= 5;
+    this.eliminationTimer -= dt;
+    if (this.eliminationTimer > 0) return;
+
+    this.eliminationWarning = false;
+    if (active.length <= 1) {
+      this.eliminationTimer = 20;
+      return;
+    }
+    if (last.isPlayer) {
+      this.playerEliminated = true;
+      this.player.eliminated = true;
+      const pos = this.player.physics.position.clone();
+      this.onElimination?.({ position: pos, name: this.player.name, isPlayer: true });
+      this.finishRace('ELIMINATED');
+      return;
+    }
+
+    last.eliminated = true;
+    last.finished = true;
+    last.finishTime = this.elapsed;
+    last.physics.finished = true;
+    last.mesh.group.visible = false;
+    last.mesh.effectsRoot.visible = false;
+    this.onElimination?.({
+      position: last.physics.position.clone(),
+      name: last.name,
+      isPlayer: false,
+    });
+    this.hud.showMessage(`${last.name} 淘汰 // ELIMINATED`, 1200, 'warn');
+    this.eliminationTimer = 20;
+  }
+
+  private updateDriftAttack(dt: number): void {
+    if (this.player.finished) return;
+    const physics = this.player.physics;
+    if (physics.isDrifting) {
+      this.driftGrace = 1.35;
+      this.driftComboProgress += dt;
+      this.driftCombo = Math.min(5, 1 + Math.floor(this.driftComboProgress / 1.1));
+      const rate =
+        70 +
+        physics.speedKmh * 0.9 +
+        Math.abs(physics.lateralSpeed) * 24;
+      this.driftScore += rate * this.driftCombo * dt;
+    } else if (this.driftGrace > 0) {
+      this.driftGrace = Math.max(0, this.driftGrace - dt);
+      if (this.driftGrace === 0) {
+        this.driftComboProgress = 0;
+        this.driftCombo = 1;
+      }
+    }
+  }
+
+  private repairAtCheckpoint(): void {
+    if (this.caught || this.player.finished) return;
+    this.pursuitCheckpoints++;
+    const before = this.playerHealth;
+    this.playerHealth = Math.min(100, this.playerHealth + 16);
+    if (this.playerHealth > before) {
+      this.hud.showToast(
+        `检查点修复 // CHECKPOINT +${Math.round(this.playerHealth - before)} HP`,
+        1200,
+      );
+    }
+  }
+
+  private damagePlayer(amount: number): void {
+    if (this.mode !== 'HOT_PURSUIT' || this.player.finished || this.caught) return;
+    if (amount > 0) this.playerHealth = Math.max(0, this.playerHealth - amount);
+    if (this.playerHealth <= 0) {
+      this.caught = true;
+      this.finishRace('CAUGHT');
+    }
+  }
+
+  /** Called by GameApp when the player's guard-rail collision fires. */
+  onPlayerWallHit(intensity = 0.4): void {
+    if (this.phase !== 'RACING') return;
+    if (this.mode === 'DRIFT_ATTACK') {
+      if (this.driftScore > 0 || this.driftCombo > 1) {
+        this.hud.showToast('撞墙惩罚 · 积分清零 // WALL PENALTY', 1500);
+      }
+      this.driftScore = 0;
+      this.driftCombo = 1;
+      this.driftComboProgress = 0;
+      this.driftGrace = 0;
+    } else if (this.mode === 'HOT_PURSUIT') {
+      this.damagePlayer(3 + intensity * 8);
+    }
+  }
+
+  getEliminationState(): EliminationState {
+    return {
+      seconds: Math.max(0, Math.ceil(this.eliminationTimer)),
+      warning: this.eliminationWarning,
+      alive: this.runners.filter((runner) => !runner.finished && !runner.eliminated).length,
+      eliminated: this.playerEliminated,
+    };
+  }
+
+  getDriftAttackState(): DriftAttackState {
+    return {
+      score: Math.floor(this.driftScore),
+      combo: this.driftCombo,
+      progress: Math.min(1, this.driftComboProgress / 5.5),
+      active: this.player.physics.isDrifting,
+    };
+  }
+
+  getPursuitState(): PursuitState {
+    return {
+      health: Math.ceil(this.playerHealth),
+      checkpoints: this.pursuitCheckpoints,
+      caught: this.caught,
+      police: this.bots.filter((bot) => bot.isPolice && !bot.eliminated).length,
+    };
+  }
+
   private computeSlipstream(): boolean {
     if (this.mode !== 'AI_RACE' || this.player.finished) return false;
     const physics = this.player.physics;
@@ -438,6 +673,35 @@ export class RaceManager {
 
   getPlayerAwareness(): PlayerAwareness {
     return this.awareness;
+  }
+
+  private detectNearMiss(): void {
+    if (this.nearMissCooldown > 0 || this.player.finished) return;
+    const p = this.player.physics.position;
+    for (const bot of this.bots) {
+      if (bot.eliminated) continue;
+      const distance = Math.hypot(
+        bot.physics.position.x - p.x,
+        bot.physics.position.z - p.z,
+      );
+      if (distance > 2.1 && distance < 3.3) {
+        this.nearMisses++;
+        this.nearMissCooldown = 1.3;
+        return;
+      }
+    }
+  }
+
+  getDailyStats(): {
+    driftSeconds: number;
+    nearMisses: number;
+    nitroUsed: boolean;
+  } {
+    return {
+      driftSeconds: this.driftSeconds,
+      nearMisses: this.nearMisses,
+      nitroUsed: this.nitroUsed,
+    };
   }
 
   setGhostEnabled(enabled: boolean): void {
@@ -562,6 +826,16 @@ export class RaceManager {
             otherName: playerInvolved ? (a.isPlayer ? b.name : a.name) : null,
           });
         }
+
+        if (
+          this.mode === 'HOT_PURSUIT' &&
+          (a.isPlayer || b.isPlayer) &&
+          this.playerDamageCooldown <= 0
+        ) {
+          this.playerDamageCooldown = 0.7;
+          this.damagePlayer(6 + intensity * 18);
+          if (this.phase !== 'RACING') return;
+        }
       }
     }
   }
@@ -611,6 +885,9 @@ export class RaceManager {
     for (let i = 0; i < SECTORS.length; i++) {
       if (runner.nextSector === i && crossedForward(prev, cur, SECTORS[i]!)) {
         runner.nextSector = i + 1;
+        if (runner.isPlayer && this.mode === 'HOT_PURSUIT') {
+          this.repairAtCheckpoint();
+        }
       }
     }
 
@@ -680,15 +957,20 @@ export class RaceManager {
     }
   }
 
-  private finishRace(): void {
+  private finishRace(reason?: 'ELIMINATED' | 'CAUGHT'): void {
     if (this.phase === 'FINISHED') return;
     this.phase = 'FINISHED';
     this.player.physics.finished = true;
+    this.player.finished = true;
+    if (this.player.finishTime <= 0) this.player.finishTime = this.elapsed;
     this.ghost?.hide();
 
     const standings = this.getStandings();
     const playerStanding = standings.find((entry) => entry.isPlayer);
-    const position = playerStanding?.position ?? 1;
+    const failed = reason !== undefined;
+    const position = failed
+      ? this.runners.length
+      : (playerStanding?.position ?? 1);
     const totalRacers = this.runners.length;
     const sessionBest = this.player.lapTimes.length
       ? Math.min(...this.player.lapTimes)
@@ -698,9 +980,29 @@ export class RaceManager {
       sessionBest > 0 &&
       (!this.recordAtStart || sessionBest < this.recordAtStart.timeMs);
 
+    let driftMedal: RaceResult['driftMedal'];
+    if (this.mode === 'DRIFT_ATTACK') {
+      driftMedal =
+        this.driftScore >= 6000
+          ? 'GOLD'
+          : this.driftScore >= 3500
+            ? 'SILVER'
+            : this.driftScore >= 1500
+              ? 'BRONZE'
+              : 'NONE';
+    }
+
     let coins: number;
-    if (this.mode === 'TIME_TRIAL') {
+    if (reason === 'CAUGHT') {
+      coins = 60;
+    } else if (reason === 'ELIMINATED') {
+      coins = 90;
+    } else if (this.mode === 'TIME_TRIAL') {
       coins = 120 + 40 * this.totalLaps + (isNewBest ? 100 : 0);
+    } else if (this.mode === 'DRIFT_ATTACK') {
+      coins = 150 + Math.floor(this.driftScore / 20);
+    } else if (this.mode === 'HOT_PURSUIT') {
+      coins = 300 + 50 * this.totalLaps + this.pursuitCheckpoints * 15;
     } else {
       const placeRewards = [450, 320, 240, 180, 140, 100];
       coins = (placeRewards[Math.min(position - 1, placeRewards.length - 1)] ?? 100) + 25 * this.totalLaps;
@@ -709,7 +1011,17 @@ export class RaceManager {
     this.save.addCoins(coins);
     this.hud.setStandings(standings);
     this.hud.setBestLap(this.hudBestLapMs);
-    this.hud.showMessage('完成 // FINISH', 1200, 'small');
+    const finishText =
+      reason === 'ELIMINATED'
+        ? '淘汰出局 // ELIMINATED'
+        : reason === 'CAUGHT'
+          ? '被拘捕 // BUSTED'
+          : this.mode === 'HOT_PURSUIT'
+            ? '成功逃脱 // ESCAPED'
+            : this.mode === 'DRIFT_ATTACK'
+              ? '漂移积分完成 // DRIFT COMPLETE'
+              : '完成 // FINISH';
+    this.hud.showMessage(finishText, 1200, 'small');
 
     const result: RaceResult = {
       mode: this.mode,
@@ -726,6 +1038,10 @@ export class RaceManager {
       topSpeedKmh: this.player.topSpeed,
       coinsEarned: coins,
       isNewBestLap: isNewBest,
+      driftScore: this.mode === 'DRIFT_ATTACK' ? Math.floor(this.driftScore) : undefined,
+      driftMedal,
+      eliminated: reason === 'ELIMINATED',
+      caught: reason === 'CAUGHT',
     };
     this.audio.playFinish();
     this.onFinish(result);
@@ -785,15 +1101,18 @@ export class RaceManager {
 
   getStandings(): RaceStanding[] {
     const finished = this.runners
-      .filter((runner) => runner.finished)
+      .filter((runner) => runner.finished && !runner.eliminated)
       .sort((a, b) => a.finishTime - b.finishTime);
     const racing = this.runners
-      .filter((runner) => !runner.finished)
+      .filter((runner) => !runner.finished && !runner.eliminated)
       .sort(
         (a, b) =>
           b.lap - 1 + b.physics.splineProgress - (a.lap - 1 + a.physics.splineProgress),
       );
-    return [...finished, ...racing].map((runner, index) => ({
+    const eliminated = this.runners
+      .filter((runner) => runner.eliminated)
+      .sort((a, b) => a.finishTime - b.finishTime);
+    return [...finished, ...racing, ...eliminated].map((runner, index) => ({
       id: runner.id,
       name: runner.name,
       isPlayer: runner.isPlayer,
@@ -802,11 +1121,12 @@ export class RaceManager {
       position: index + 1,
       finished: runner.finished,
       finishTime: runner.finished ? runner.finishTime * 1000 : 0,
+      eliminated: runner.eliminated,
     }));
   }
 
   getMinimapCars(): MinimapCar[] {
-    const cars: MinimapCar[] = this.runners.map((runner) => ({
+    const cars: MinimapCar[] = this.runners.filter((runner) => !runner.eliminated).map((runner) => ({
       x: runner.physics.position.x,
       z: runner.physics.position.z,
       heading: runner.physics.heading,
@@ -828,6 +1148,7 @@ export class RaceManager {
 
   updateVisuals(dt: number): void {
     for (const bot of this.bots) {
+      if (bot.eliminated) continue;
       bot.mesh.setTransform(bot.physics.position, bot.physics.heading, bot.physics.pitch);
       bot.mesh.update(dt, {
         speed: bot.physics.speed,

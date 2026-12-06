@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { CarConfig, CarModelId } from '../types/game';
+import type {
+  CarConfig,
+  CarModelId,
+  FlameColor,
+  WheelStyle,
+} from '../types/game';
 
 export interface CarVisualState {
   speed: number;
@@ -16,6 +21,10 @@ export interface CarMeshOptions {
   accentColor?: string;
   ghost?: boolean;
   detail?: 'full' | 'simple';
+  underglowColor?: string; // hex, or 'NONE'
+  wheelStyle?: WheelStyle;
+  flameColor?: FlameColor;
+  policeLights?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -663,6 +672,12 @@ export class CarMesh {
   private readonly textures: THREE.Texture[] = [];
   private readonly ghost: boolean;
   private readonly detail: 'full' | 'simple';
+  private readonly wheelStyle: WheelStyle;
+  private readonly flameColor: FlameColor;
+  private readonly underglowColor: string;
+  private readonly policeLights: boolean;
+  private policeRedMaterial: THREE.MeshBasicMaterial | null = null;
+  private policeBlueMaterial: THREE.MeshBasicMaterial | null = null;
 
   private bodyMaterial!: THREE.MeshPhysicalMaterial;
   private accentMaterial!: THREE.MeshBasicMaterial;
@@ -696,6 +711,11 @@ export class CarMesh {
     this.config = config;
     this.ghost = options.ghost ?? false;
     this.detail = options.detail ?? (this.ghost ? 'simple' : 'full');
+    this.wheelStyle = options.wheelStyle ?? 'MULTI_SPOKE';
+    this.flameColor = options.flameColor ?? 'CYAN_BLUE';
+    this.underglowColor =
+      options.underglowColor ?? options.accentColor ?? config.accentColor;
+    this.policeLights = options.policeLights ?? false;
     this.group.rotation.order = 'YXZ';
     this.group.add(this.bodyGroup);
     this.build(
@@ -1092,9 +1112,9 @@ export class CarMesh {
     this.underglowMaterial = this.material(
       new THREE.MeshBasicMaterial({
         map: glowTexture,
-        color: accentColor,
+        color: this.underglowColor === 'NONE' ? '#000000' : this.underglowColor,
         transparent: true,
-        opacity: 0.55,
+        opacity: this.underglowColor === 'NONE' ? 0 : 0.55,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -1106,9 +1126,25 @@ export class CarMesh {
     );
     glowPlate.rotation.x = -Math.PI / 2;
     glowPlate.position.y = 0.045;
+    glowPlate.visible = this.underglowColor !== 'NONE';
     this.group.add(glowPlate);
 
+    if (this.policeLights) this.buildPoliceLightbar(roofY, carbonMat);
+
     this.addExhaustFlames(accentColor);
+  }
+
+  private buildPoliceLightbar(roofY: number, carbon: THREE.Material): void {
+    const bar = this.addBox(1.18, 0.055, 0.28, 0, roofY + 0.04, -0.34, carbon);
+    bar.rotation.x = -0.02;
+    this.policeRedMaterial = this.material(
+      new THREE.MeshBasicMaterial({ color: '#ff2038', toneMapped: false }),
+    );
+    this.policeBlueMaterial = this.material(
+      new THREE.MeshBasicMaterial({ color: '#2f8dff', toneMapped: false }),
+    );
+    this.addBox(0.4, 0.045, 0.16, -0.27, roofY + 0.09, -0.34, this.policeRedMaterial);
+    this.addBox(0.4, 0.045, 0.16, 0.27, roofY + 0.09, -0.34, this.policeBlueMaterial);
   }
 
   private addRoundLamp(
@@ -1480,9 +1516,16 @@ export class CarMesh {
   }
 
   private addExhaustFlames(accentColor: string): void {
+    const palettes: Record<FlameColor, { outer: string; mid: string; glow: string }> = {
+      CYAN_BLUE: { outer: '#2fc8ff', mid: '#6f7dff', glow: '#45e7ff' },
+      NEON_PURPLE: { outer: '#ff3cac', mid: '#8a5cff', glow: '#ff4fc8' },
+      SOLAR_GOLD: { outer: '#ff8a1f', mid: '#ffd166', glow: '#ffb347' },
+      TOXIC_GREEN: { outer: '#39ff88', mid: '#c8ff3d', glow: '#75ffb0' },
+    };
+    const palette = palettes[this.flameColor];
     this.flameOuterMaterial = this.material(
       new THREE.MeshBasicMaterial({
-        color: '#ff3cac',
+        color: palette.outer,
         transparent: true,
         opacity: 0.38,
         blending: THREE.AdditiveBlending,
@@ -1493,7 +1536,7 @@ export class CarMesh {
     );
     this.flameMidMaterial = this.material(
       new THREE.MeshBasicMaterial({
-        color: '#45e7ff',
+        color: palette.mid,
         transparent: true,
         opacity: 0.5,
         blending: THREE.AdditiveBlending,
@@ -1544,7 +1587,7 @@ export class CarMesh {
     this.flameGlowMaterial = this.material(
       new THREE.SpriteMaterial({
         map: this.glowTexture,
-        color: accentColor,
+        color: palette.glow || accentColor,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -1635,16 +1678,43 @@ export class CarMesh {
       accentRing.position.x = outward * 0.178;
       spinGroup.add(accentRing);
 
-      const spokeGeometry = new THREE.BoxGeometry(0.023, 0.36, 0.026);
-      this.geometries.push(spokeGeometry);
-      for (let i = 0; i < 10; i++) {
-        const pivot = new THREE.Group();
-        pivot.rotation.x = (i / 10) * Math.PI * 2;
-        const spoke = new THREE.Mesh(spokeGeometry, rimMaterial);
-        spoke.position.set(0, 0.06, 0);
-        pivot.add(spoke);
-        pivot.position.x = outward * 0.172;
-        spinGroup.add(pivot);
+      if (this.wheelStyle === 'AERO_DISC') {
+        const aeroDisc = new THREE.Mesh(
+          this.track(new THREE.CylinderGeometry(0.212, 0.212, 0.018, 28)),
+          rimMaterial,
+        );
+        aeroDisc.rotation.z = Math.PI / 2;
+        aeroDisc.position.x = outward * 0.17;
+        spinGroup.add(aeroDisc);
+        const aeroLip = new THREE.Mesh(
+          this.track(new THREE.TorusGeometry(0.18, 0.012, 6, 24)),
+          this.accentMaterial,
+        );
+        aeroLip.rotation.y = Math.PI / 2;
+        aeroLip.position.x = outward * 0.185;
+        spinGroup.add(aeroLip);
+        for (let i = 0; i < 5; i++) {
+          const slot = new THREE.Mesh(
+            this.track(new THREE.BoxGeometry(0.012, 0.055, 0.022)),
+            tireMaterial,
+          );
+          slot.rotation.x = (i / 5) * Math.PI * 2;
+          slot.position.set(outward * 0.19, 0.11, 0);
+          spinGroup.add(slot);
+        }
+      } else {
+        const spokeCount = this.wheelStyle === 'SPOKE_5' ? 5 : 10;
+        const spokeGeometry = new THREE.BoxGeometry(0.023, 0.36, 0.026);
+        this.geometries.push(spokeGeometry);
+        for (let i = 0; i < spokeCount; i++) {
+          const pivot = new THREE.Group();
+          pivot.rotation.x = (i / spokeCount) * Math.PI * 2;
+          const spoke = new THREE.Mesh(spokeGeometry, rimMaterial);
+          spoke.position.set(0, 0.06, 0);
+          pivot.add(spoke);
+          pivot.position.x = outward * 0.172;
+          spinGroup.add(pivot);
+        }
       }
       const centerCap = new THREE.Mesh(
         this.track(new THREE.CylinderGeometry(0.073, 0.073, 0.012, 14)),
@@ -1746,8 +1816,6 @@ export class CarMesh {
     this.bodyMaterial.emissive.set(primaryColor);
     if (accentColor) {
       this.accentMaterial.color.set(accentColor);
-      this.underglowMaterial.color.set(accentColor);
-      this.flameGlowMaterial.color.set(accentColor);
       this.smoke?.setColor(accentColor);
       this.skid?.setColor(accentColor);
     }
@@ -1762,6 +1830,11 @@ export class CarMesh {
   update(dt: number, state: CarVisualState): void {
     const speed = state.speed;
     this.effectTime += dt;
+    if (this.policeRedMaterial && this.policeBlueMaterial) {
+      const phase = Math.sin(this.effectTime * 15) > 0;
+      this.policeRedMaterial.color.set(phase ? '#ff2038' : '#26020a');
+      this.policeBlueMaterial.color.set(phase ? '#071d45' : '#2f8dff');
+    }
     this.spin += (speed / this.wheelRadius) * dt;
     for (const spinGroup of this.wheelSpins) {
       spinGroup.rotation.x = this.spin;
@@ -1778,7 +1851,12 @@ export class CarMesh {
     this.bodyGroup.rotation.z = this.lean;
     this.bodyGroup.rotation.x = Math.sin(this.spin * 0.5) * 0.0015 * speedFactor;
 
-    const glowTarget = state.drifting || state.nitroActive || state.boosting ? 1 : 0.55;
+    const glowTarget =
+      this.underglowColor === 'NONE'
+        ? 0
+        : state.drifting || state.nitroActive || state.boosting
+          ? 1
+          : 0.55;
     this.underglowMaterial.opacity = THREE.MathUtils.lerp(
       this.underglowMaterial.opacity,
       this.ghost ? 0.2 : glowTarget,

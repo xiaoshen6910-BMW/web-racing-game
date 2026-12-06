@@ -1,5 +1,14 @@
 export type GameState = 'MENU' | 'COUNTDOWN' | 'RACING' | 'FINISHED';
-export type GameMode = 'TIME_TRIAL' | 'AI_RACE';
+export type GameMode =
+  | 'TIME_TRIAL'
+  | 'AI_RACE'
+  | 'ELIMINATION'
+  | 'DRIFT_ATTACK'
+  | 'HOT_PURSUIT'
+  | 'CHAMPIONSHIP';
+export type WeatherType = 'SUNSET_CLEAR' | 'MIDNIGHT_NEON' | 'HEAVY_RAIN';
+export type WheelStyle = 'SPOKE_5' | 'MULTI_SPOKE' | 'AERO_DISC';
+export type FlameColor = 'CYAN_BLUE' | 'NEON_PURPLE' | 'SOLAR_GOLD' | 'TOXIC_GREEN';
 export type CarArchetype = 'BALANCED' | 'SPEED' | 'DRIFT';
 export type CarModelId =
   | 'supra-98'
@@ -22,6 +31,38 @@ export interface CarConfig {
   primaryColor: string;
   accentColor: string;
   unlockCost: number;
+  /** Hidden prototype, revealed only when awarded by the championship. */
+  hidden?: boolean;
+}
+
+export interface ProTuningConfig {
+  gripVsDrift: number; // -1.0 (drift) .. +1.0 (grip), default 0
+  accelVsTopSpeed: number; // -1.0 (acceleration) .. +1.0 (top speed), default 0
+}
+
+export interface VisualCustomConfig {
+  bodyColor: string;
+  underglowColor: string; // 'NONE' disables the underglow
+  wheelStyle: WheelStyle;
+  flameColor: FlameColor;
+}
+
+export interface DailyBounty {
+  id: string;
+  dateKey: string;
+  descriptionZh: string;
+  descriptionEn: string;
+  type: 'DRIFT_TIME' | 'WIN_RACE' | 'NEAR_MISS' | 'NO_NITRO_WIN';
+  targetValue: number;
+  currentValue: number;
+  rewardCoins: number;
+  claimed: boolean;
+}
+
+export interface ChampionshipState {
+  tier: 'ROOKIE' | 'MASTER' | 'LEGEND';
+  currentRound: number; // 0..2
+  standings: { [racerId: string]: number };
 }
 
 export type TrackScenery = 'city' | 'forest' | 'harbor' | 'mountain';
@@ -100,6 +141,15 @@ export interface PlayerSaveData {
   bestLapRecords: {
     [trackId: string]: BestLapRecord;
   };
+  weather: WeatherType;
+  visualCustom: VisualCustomConfig;
+  proTuning: ProTuningConfig;
+  dailyBounties: DailyBounty[];
+  championship: ChampionshipState;
+  /** Friend ghosts loaded from challenge codes, keyed by track id. */
+  ghostChallenges: {
+    [trackId: string]: BestLapRecord & { label?: string };
+  };
 }
 
 /** Resolved car performance after applying garage upgrades. */
@@ -119,6 +169,8 @@ export interface DriveInput {
   nitro: boolean;
 }
 
+export type DriftMedal = 'GOLD' | 'SILVER' | 'BRONZE' | 'NONE';
+
 export interface RaceResult {
   mode: GameMode;
   trackId: string;
@@ -134,6 +186,16 @@ export interface RaceResult {
   topSpeedKmh: number;
   coinsEarned: number;
   isNewBestLap: boolean;
+  driftScore?: number;
+  driftMedal?: DriftMedal;
+  eliminated?: boolean;
+  caught?: boolean;
+  championshipPoints?: number;
+  championshipRound?: number;
+  championshipComplete?: boolean;
+  championshipWon?: boolean;
+  championshipTier?: ChampionshipState['tier'];
+  championshipUnlocked?: boolean;
 }
 
 export interface RaceStanding {
@@ -145,4 +207,5 @@ export interface RaceStanding {
   position: number;
   finished: boolean;
   finishTime: number;
+  eliminated?: boolean;
 }

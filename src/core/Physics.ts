@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import type { CarConfig, DriveInput, EffectiveCarStats, PlayerUpgrades } from '../types/game';
+import type {
+  CarConfig,
+  DriveInput,
+  EffectiveCarStats,
+  PlayerUpgrades,
+  ProTuningConfig,
+} from '../types/game';
 import { getDefaultUpgrades, resolveCarStats } from '../config/cars';
 import type { TrackPath, TrackProjection } from './TrackBuilder';
 
@@ -55,15 +61,26 @@ export class VehiclePhysics {
 
   private lastIndex = -1;
   private collisionCooldown = 0;
+  private surfaceGrip = 1;
 
   constructor(
     track: TrackPath,
     config: CarConfig,
     upgrades: PlayerUpgrades = getDefaultUpgrades(),
+    tuning: ProTuningConfig = { gripVsDrift: 0, accelVsTopSpeed: 0 },
   ) {
     this.track = track;
     this.config = config;
-    this.stats = resolveCarStats(config, upgrades);
+    this.stats = resolveCarStats(config, upgrades, tuning);
+  }
+
+  /** Weather grip multiplier: HEAVY_RAIN uses 0.86. */
+  setSurfaceGrip(multiplier: number): void {
+    this.surfaceGrip = THREE.MathUtils.clamp(multiplier, 0.55, 1.2);
+  }
+
+  get gripMultiplier(): number {
+    return this.surfaceGrip;
   }
 
   get speedKmh(): number {
@@ -318,7 +335,7 @@ export class VehiclePhysics {
     vForward = baseForward + engineDelta;
     vLateral = this.velocity.x * newRightX + this.velocity.y * newRightZ;
 
-    const grip = this.isDrifting ? 1.25 : 7.4;
+    const grip = (this.isDrifting ? 1.25 : 7.4) * this.surfaceGrip;
     const speedBeforeGrip = Math.hypot(vForward, vLateral);
     vLateral *= Math.exp(-grip * dt);
     // Grip redirects momentum instead of deleting it. This keeps corner exit

@@ -1,4 +1,9 @@
-import type { CarConfig, EffectiveCarStats, PlayerUpgrades } from '../types/game';
+import type {
+  CarConfig,
+  EffectiveCarStats,
+  PlayerUpgrades,
+  ProTuningConfig,
+} from '../types/game';
 
 /**
  * Seven original arcade machines. Every name, badge and body is an original
@@ -101,6 +106,20 @@ export const CARS: readonly CarConfig[] = [
     accentColor: '#b6ff4d',
     unlockCost: 2200,
   },
+  {
+    id: 'apex-proto',
+    name: 'APEX-PROTO',
+    model: 'svj-bull',
+    archetype: 'SPEED',
+    baseMaxSpeed: 78,
+    baseAcceleration: 31,
+    baseHandling: 2.75,
+    driftFactor: 1.25,
+    primaryColor: '#e9ffff',
+    accentColor: '#00f0ff',
+    unlockCost: 0,
+    hidden: true,
+  },
 ] as const;
 
 /** Both of these are playable without spending credits. */
@@ -149,15 +168,24 @@ export function getDefaultUpgrades(): PlayerUpgrades {
  *  - tires:  +4% handling & drift charge per level
  *  - nitro:  +5% nitro charge efficiency per level
  */
-export function resolveCarStats(car: CarConfig, upgrades: PlayerUpgrades): EffectiveCarStats {
+export function resolveCarStats(
+  car: CarConfig,
+  upgrades: PlayerUpgrades,
+  tuning: ProTuningConfig = { gripVsDrift: 0, accelVsTopSpeed: 0 },
+): EffectiveCarStats {
   const engine = 1 + 0.03 * (upgrades.engineLevel - 1);
   const tires = 1 + 0.04 * (upgrades.tiresLevel - 1);
   const nitro = 1 + 0.05 * (upgrades.nitroLevel - 1);
+  // Pro tuning is a trade-off, not a free upgrade:
+  // gear bias -> top speed at the cost of acceleration; grip bias -> sharper
+  // steering and less drift, drift bias -> the inverse.
+  const gear = Math.max(-1, Math.min(1, tuning.accelVsTopSpeed));
+  const grip = Math.max(-1, Math.min(1, tuning.gripVsDrift));
   return {
-    maxSpeed: car.baseMaxSpeed * engine,
-    acceleration: car.baseAcceleration * engine,
-    handling: car.baseHandling * tires,
-    driftFactor: car.driftFactor * tires,
+    maxSpeed: car.baseMaxSpeed * engine * (1 + gear * 0.06),
+    acceleration: car.baseAcceleration * engine * (1 - gear * 0.08),
+    handling: car.baseHandling * tires * (1 + grip * 0.05),
+    driftFactor: car.driftFactor * tires * (1 - grip * 0.1),
     nitroEfficiency: nitro,
   };
 }

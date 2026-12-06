@@ -49,6 +49,38 @@
 
         <div id="hud-center-msg" class="center-msg"></div>
         <div id="hud-toast" class="toast"></div>
+
+        <section id="elimination-hud" class="mode-hud elimination-hud is-hidden">
+          <div class="mode-hud-head"><span>淘汰倒计时 // ELIMINATION</span><em id="elimination-alive">6 台存活</em></div>
+          <div class="elimination-clock"><b id="elimination-seconds">20</b><small>SEC</small></div>
+          <div id="elimination-warning" class="elimination-warning">末位警告 // LAST PLACE</div>
+        </section>
+
+        <section id="drift-hud" class="mode-hud drift-hud is-hidden">
+          <div class="drift-hud-top">
+            <div>
+              <span class="mode-hud-kicker">漂移积分 // DRIFT SCORE</span>
+              <b id="drift-score-value">0</b>
+            </div>
+            <div id="drift-combo-ring" class="drift-combo-ring">
+              <span id="drift-combo-value">x1</span>
+            </div>
+          </div>
+          <div class="drift-combo-track"><i id="drift-combo-fill"></i></div>
+          <span id="drift-medal-hint" class="drift-medal-hint">金牌线：6000</span>
+        </section>
+
+        <section id="pursuit-hud" class="mode-hud pursuit-hud is-hidden">
+          <div class="mode-hud-head"><span>通缉令 // HOT PURSUIT</span><em id="pursuit-police">警车 3</em></div>
+          <div class="pursuit-hp-row">
+            <span>车辆耐久 // HP</span><b id="pursuit-hp-value">100</b>
+          </div>
+          <div class="pursuit-hp-track"><i id="pursuit-hp-fill"></i></div>
+          <div class="pursuit-meta">
+            <span id="pursuit-checkpoints">检查点 0</span>
+            <em>穿过检查点修复车辆</em>
+          </div>
+        </section>
         <div id="slipstream-fx" class="slipstream-fx" aria-hidden="true">
           <i class="slip-line slip-left"></i>
           <i class="slip-line slip-right"></i>
@@ -121,6 +153,7 @@
               <span class="btn-label">继续比赛 // RESUME</span>
             </button>
             <button id="btn-pause-restart" class="ghost-btn pause-option" type="button">重新开始 // RESTART</button>
+            <button id="btn-photo" class="ghost-btn pause-option" type="button">拍照模式 // PHOTO MODE</button>
             <button id="btn-pause-menu" class="ghost-btn pause-option" type="button">返回主菜单 // MAIN MENU</button>
           </div>
         </div>
@@ -141,6 +174,10 @@
                 <span>积分 // CREDITS</span>
                 <b id="menu-coins">0</b>
               </div>
+              <button id="btn-daily" class="ghost-btn utility-btn" type="button">
+                每日悬赏 // DAILY <b id="daily-badge" class="utility-badge is-hidden">0</b>
+              </button>
+              <button id="btn-challenge" class="ghost-btn utility-btn" type="button">挑战码 // GHOST CODE</button>
               <button id="btn-garage" class="ghost-btn" type="button">车库改装 // GARAGE</button>
             </div>
           </header>
@@ -149,8 +186,16 @@
             <section class="lobby-panel lobby-setup">
               <div class="lobby-title"><span>比赛设置 // RACE SETUP</span><em>01</em></div>
               <div class="mode-switch" id="mode-switch">
-                <button class="mode-btn" type="button" data-mode="TIME_TRIAL">计时赛 // TIME TRIAL</button>
-                <button class="mode-btn" type="button" data-mode="AI_RACE">AI 排位赛 // AI RIVALS</button>
+                <button class="mode-btn" type="button" data-mode="TIME_TRIAL">计时赛 // TIME</button>
+                <button class="mode-btn" type="button" data-mode="AI_RACE">AI 排位 // AI</button>
+                <button class="mode-btn" type="button" data-mode="ELIMINATION">淘汰赛 // ELIM</button>
+                <button class="mode-btn" type="button" data-mode="DRIFT_ATTACK">漂移王 // DRIFT</button>
+                <button class="mode-btn" type="button" data-mode="HOT_PURSUIT">通缉令 // PURSUIT</button>
+                <button class="mode-btn" type="button" data-mode="CHAMPIONSHIP">锦标赛 // CHAMP</button>
+              </div>
+              <div id="mode-rules" class="mode-rules">
+                <b id="mode-rules-title">计时赛 // TIME TRIAL</b>
+                <span id="mode-rules-text">单人挑战最佳圈速，幽灵车同步领跑。</span>
               </div>
               <button id="btn-ghost" class="ghost-toggle" type="button" aria-pressed="true">
                 <span class="ghost-toggle-dot"></span>
@@ -160,6 +205,14 @@
                 </span>
                 <span id="ghost-toggle-state" class="ghost-toggle-state">开启 // ON</span>
               </button>
+              <div class="weather-control">
+                <div class="lobby-label">天气 // WEATHER</div>
+                <div class="weather-switch" id="weather-switch">
+                  <button class="weather-btn" type="button" data-weather="SUNSET_CLEAR">黄昏 // SUNSET</button>
+                  <button class="weather-btn is-active" type="button" data-weather="MIDNIGHT_NEON">午夜 // MIDNIGHT</button>
+                  <button class="weather-btn" type="button" data-weather="HEAVY_RAIN">暴雨 // STORM</button>
+                </div>
+              </div>
               <div class="lobby-label">赛道 // CIRCUIT</div>
               <div id="track-list" class="track-list"></div>
               <div class="lobby-record">
@@ -230,6 +283,29 @@
                 <div class="lobby-label">调校 // TUNING</div>
                 <div id="upgrade-list" class="upgrade-list"></div>
               </div>
+              <div class="garage-section">
+                <div class="lobby-label">底盘灯 // UNDERGLOW</div>
+                <div id="underglow-swatches" class="style-options"></div>
+              </div>
+              <div class="garage-section">
+                <div class="lobby-label">轮毂 // WHEELS</div>
+                <div id="wheel-style-options" class="style-options"></div>
+              </div>
+              <div class="garage-section">
+                <div class="lobby-label">尾焰 // FLAME</div>
+                <div id="flame-style-options" class="style-options"></div>
+              </div>
+              <div class="garage-section pro-tuning">
+                <div class="lobby-label">专业调校 // PRO TUNING</div>
+                <label class="tune-slider">
+                  <span>抓地 ↔ 漂移 <em>GRIP / DRIFT</em><b id="tune-grip-value">0.0</b></span>
+                  <input id="tune-grip" type="range" min="-1" max="1" step="0.1" value="0" />
+                </label>
+                <label class="tune-slider">
+                  <span>加速 ↔ 极速 <em>ACCEL / TOP</em><b id="tune-speed-value">0.0</b></span>
+                  <input id="tune-speed" type="range" min="-1" max="1" step="0.1" value="0" />
+                </label>
+              </div>
             </div>
             <footer class="garage-footer">
               <p>升级与涂装会立即应用于当前车辆 // APPLIED IMMEDIATELY</p>
@@ -241,7 +317,62 @@
             <b id="garage-live-name">SUPRA-98</b>
           </div>
         </div>
+        <div id="daily-modal" class="utility-modal is-hidden">
+          <div class="utility-backdrop" data-close-daily></div>
+          <div class="utility-card">
+            <header class="utility-header">
+              <div>
+                <div class="lobby-label">每日悬赏 // DAILY BOUNTIES</div>
+                <h2>今日目标 <span>// TODAY</span></h2>
+                <p id="daily-date">--</p>
+              </div>
+              <button id="daily-close" class="icon-close" type="button" aria-label="关闭每日悬赏 / Close daily bounties">✕</button>
+            </header>
+            <div id="daily-list" class="daily-list"></div>
+            <footer class="utility-footer"><span>完成后在主菜单一键领取 // CLAIM FROM THE MENU</span></footer>
+          </div>
+        </div>
+
+        <div id="challenge-modal" class="utility-modal is-hidden">
+          <div class="utility-backdrop" data-close-challenge></div>
+          <div class="utility-card challenge-card">
+            <header class="utility-header">
+              <div>
+                <div class="lobby-label">幽灵挑战码 // GHOST CHALLENGE</div>
+                <h2>分享路线 <span>// SHARE</span></h2>
+                <p>复制当前赛道最佳圈速为挑战码，或粘贴好友的挑战码。</p>
+              </div>
+              <button id="challenge-close" class="icon-close" type="button" aria-label="关闭挑战码 / Close challenge code">✕</button>
+            </header>
+            <textarea id="challenge-code" class="challenge-code" spellcheck="false" placeholder="NV2-..."></textarea>
+            <div id="challenge-status" class="challenge-status">挑战码会在本机保存，并在计时赛中作为幽灵车回放。</div>
+            <div class="challenge-actions">
+              <button id="challenge-copy" class="ghost-btn" type="button">复制当前最佳 // COPY BEST</button>
+              <button id="challenge-load" class="primary-btn compact" type="button">
+                <span class="btn-label">加载挑战 // LOAD</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div id="menu-toast" class="menu-toast"></div>
+      </div>
+
+      <div id="photo-overlay" class="photo-overlay is-hidden">
+        <div class="photo-toolbar">
+          <b>拍照模式 // PHOTO MODE</b>
+          <span>拖动环绕 · 滚轮缩放 · 截图不含 UI</span>
+          <button id="photo-capture" class="primary-btn compact" type="button">
+            <span class="btn-label">截图 // CAPTURE</span>
+          </button>
+          <button id="photo-exit" class="ghost-btn" type="button">退出 // EXIT</button>
+        </div>
+        <div class="photo-frame" aria-hidden="true"></div>
+      </div>
+
+      <div id="finish-cinematic" class="finish-cinematic is-hidden">
+        <div class="cinematic-kicker">FINAL LAP // 冲线</div>
+        <div class="cinematic-title">慢动作回放 <span>// SLOW MOTION</span></div>
       </div>
 
       <!-- ========================= RESULTS ========================== -->
@@ -258,7 +389,11 @@
           </div>
           <div class="results-laps" id="results-laps"></div>
           <div class="results-record is-hidden" id="results-record">新纪录 // NEW TRACK RECORD</div>
+          <div class="results-v2 is-hidden" id="results-v2"></div>
           <div class="results-actions">
+            <button id="btn-champ-next" class="primary-btn compact is-hidden" type="button">
+              <span class="btn-label">下一站 // NEXT ROUND</span>
+            </button>
             <button id="btn-restart" class="primary-btn compact" type="button"><span class="btn-label">重新开始 // RESTART</span></button>
             <button id="btn-back-menu" class="ghost-btn wide" type="button">返回主菜单 // MAIN MENU</button>
           </div>

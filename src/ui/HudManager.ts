@@ -22,6 +22,17 @@ export interface HudDashboard {
   slipstream?: boolean;
   blindLeft?: boolean;
   blindRight?: boolean;
+  eliminationSeconds?: number;
+  eliminationWarning?: boolean;
+  eliminationAlive?: number;
+  driftScore?: number;
+  driftCombo?: number;
+  driftProgress?: number;
+  driftActive?: boolean;
+  pursuitHealth?: number;
+  pursuitCheckpoints?: number;
+  pursuitCaught?: boolean;
+  pursuitPolice?: number;
 }
 
 export interface MinimapCar {
@@ -68,6 +79,7 @@ export class HudManager {
   onResume?: () => void;
   onPauseRestart?: () => void;
   onPauseMainMenu?: () => void;
+  onChampNext?: () => void;
 
   private readonly hud = getEl('hud');
   private readonly trackNameEl = getEl('hud-track');
@@ -96,6 +108,21 @@ export class HudManager {
   private readonly slipstreamFx = getEl('slipstream-fx');
   private readonly blindLeft = getEl('blind-left');
   private readonly blindRight = getEl('blind-right');
+  private readonly eliminationHud = getEl('elimination-hud');
+  private readonly eliminationSecondsEl = getEl('elimination-seconds');
+  private readonly eliminationAliveEl = getEl('elimination-alive');
+  private readonly eliminationWarningEl = getEl('elimination-warning');
+  private readonly driftHud = getEl('drift-hud');
+  private readonly driftScoreEl = getEl('drift-score-value');
+  private readonly driftComboRing = getEl('drift-combo-ring');
+  private readonly driftComboValue = getEl('drift-combo-value');
+  private readonly driftComboFill = getEl('drift-combo-fill');
+  private readonly driftMedalHint = getEl('drift-medal-hint');
+  private readonly pursuitHud = getEl('pursuit-hud');
+  private readonly pursuitHpValue = getEl('pursuit-hp-value');
+  private readonly pursuitHpFill = getEl('pursuit-hp-fill');
+  private readonly pursuitCheckpointsEl = getEl('pursuit-checkpoints');
+  private readonly pursuitPoliceEl = getEl('pursuit-police');
 
   private readonly minimap = getEl<HTMLCanvasElement>('minimap');
   private readonly minimapBase = document.createElement('canvas');
@@ -113,6 +140,8 @@ export class HudManager {
   private readonly resultsCoins = getEl('results-coins');
   private readonly resultsLaps = getEl('results-laps');
   private readonly resultsRecord = getEl('results-record');
+  private readonly resultsV2 = getEl('results-v2');
+  private readonly champNextBtn = getEl<HTMLButtonElement>('btn-champ-next');
 
   private readonly pauseScreen = getEl('pause-screen');
 
@@ -137,6 +166,7 @@ export class HudManager {
     getEl('btn-resume').addEventListener('click', () => this.onResume?.());
     getEl('btn-pause-restart').addEventListener('click', () => this.onPauseRestart?.());
     getEl('btn-pause-menu').addEventListener('click', () => this.onPauseMainMenu?.());
+    this.champNextBtn.addEventListener('click', () => this.onChampNext?.());
   }
 
   configure(trackView: TrackView, mode: GameMode): void {
@@ -144,9 +174,26 @@ export class HudManager {
     this.mode = mode;
     this.applyTheme(trackView.config.neonColor);
     this.trackNameEl.textContent = trackView.config.name;
-    this.modeTagEl.textContent = mode === 'AI_RACE' ? 'AI 排位 // AI RIVALS' : '计时赛 // TIME TRIAL';
+    const modeLabels: Record<GameMode, string> = {
+      TIME_TRIAL: '计时赛 // TIME TRIAL',
+      AI_RACE: 'AI 排位 // AI RIVALS',
+      ELIMINATION: '淘汰赛 // ELIMINATION',
+      DRIFT_ATTACK: '漂移积分王 // DRIFT ATTACK',
+      HOT_PURSUIT: '警车通缉令 // HOT PURSUIT',
+      CHAMPIONSHIP: '生涯锦标赛 // CHAMPIONSHIP',
+    };
+    this.modeTagEl.textContent = modeLabels[mode];
     this.lapTotalEl.textContent = String(trackView.config.laps);
-    this.standingsPanel.classList.toggle('is-hidden', mode === 'TIME_TRIAL');
+    this.standingsPanel.classList.toggle(
+      'is-hidden',
+      mode !== 'AI_RACE' && mode !== 'ELIMINATION' && mode !== 'CHAMPIONSHIP',
+    );
+    this.eliminationHud.classList.toggle('is-hidden', mode !== 'ELIMINATION');
+    this.driftHud.classList.toggle('is-hidden', mode !== 'DRIFT_ATTACK');
+    this.pursuitHud.classList.toggle('is-hidden', mode !== 'HOT_PURSUIT');
+    if (mode === 'HOT_PURSUIT') {
+      this.pursuitHud.classList.remove('is-hidden');
+    }
     this.hideResults();
     this.setBestLap(this.bestLapMs);
     this.buildMinimapBase(trackView);
@@ -171,6 +218,8 @@ export class HudManager {
   show(): void {
     this.hud.classList.remove('is-hidden');
     this.pauseScreen.classList.add('is-hidden');
+    this.clearMessage();
+    this.clearToast();
     if (document.body.classList.contains('touch-ui')) {
       this.touchControls.classList.remove('is-hidden');
     }
@@ -242,6 +291,43 @@ export class HudManager {
     this.slipstreamFx.classList.toggle('is-active', Boolean(data.slipstream));
     this.blindLeft.classList.toggle('is-active', Boolean(data.blindLeft));
     this.blindRight.classList.toggle('is-active', Boolean(data.blindRight));
+
+    if (data.eliminationSeconds !== undefined) {
+      this.eliminationSecondsEl.textContent = String(Math.max(0, data.eliminationSeconds));
+      this.eliminationAliveEl.textContent = `${data.eliminationAlive ?? 0} 台存活`;
+      this.eliminationHud.classList.toggle('is-warning', Boolean(data.eliminationWarning));
+      this.eliminationWarningEl.textContent = data.eliminationWarning
+        ? '末位警告 · 即将淘汰 // LAST PLACE'
+        : '淘汰倒计时 // NEXT ELIMINATION';
+    }
+
+    if (data.driftScore !== undefined) {
+      this.driftScoreEl.textContent = data.driftScore.toLocaleString('en-US');
+      const combo = data.driftCombo ?? 1;
+      const progress = Math.max(0, Math.min(1, data.driftProgress ?? 0));
+      this.driftComboValue.textContent = `x${combo}`;
+      this.driftComboRing.style.setProperty('--p', progress.toFixed(3));
+      this.driftComboFill.style.width = `${(progress * 100).toFixed(1)}%`;
+      this.driftHud.classList.toggle('is-combo', combo > 1);
+      this.driftMedalHint.textContent =
+        data.driftScore >= 6000
+          ? '金牌达成 // GOLD'
+          : data.driftScore >= 3500
+            ? '银牌线：6000'
+            : data.driftScore >= 1500
+              ? '铜牌线：3500'
+              : '金牌线：6000';
+    }
+
+    if (data.pursuitHealth !== undefined) {
+      const hp = Math.max(0, Math.min(100, data.pursuitHealth));
+      this.pursuitHpValue.textContent = String(Math.round(hp));
+      this.pursuitHpFill.style.width = `${hp}%`;
+      this.pursuitHpFill.classList.toggle('is-low', hp <= 30);
+      this.pursuitCheckpointsEl.textContent = `检查点 ${data.pursuitCheckpoints ?? 0}`;
+      this.pursuitPoliceEl.textContent = `警车 ${data.pursuitPolice ?? 0}`;
+      this.pursuitHud.classList.toggle('is-caught', Boolean(data.pursuitCaught));
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -378,7 +464,11 @@ export class HudManager {
   /* ------------------------------------------------------------------ */
 
   setStandings(standings: RaceStanding[]): void {
-    if (this.mode === 'TIME_TRIAL') {
+    if (
+      this.mode !== 'AI_RACE' &&
+      this.mode !== 'ELIMINATION' &&
+      this.mode !== 'CHAMPIONSHIP'
+    ) {
       this.standingsPanel.classList.add('is-hidden');
       return;
     }
@@ -391,12 +481,14 @@ export class HudManager {
     const leaderProgress = standings[0]?.totalProgress ?? 0;
     this.standingsEl.innerHTML = standings
       .map((racer) => {
-        const gap = racer.finished
-          ? 'FIN'
-          : racer.isPlayer && racer.position === 1
-            ? '—'
-            : `+${Math.max(0, leaderProgress - racer.totalProgress).toFixed(2)}`;
-        return `<li class="${racer.isPlayer ? 'is-player' : ''}">
+        const gap = racer.eliminated
+          ? 'OUT'
+          : racer.finished
+            ? 'FIN'
+            : racer.isPlayer && racer.position === 1
+              ? '—'
+              : `+${Math.max(0, leaderProgress - racer.totalProgress).toFixed(2)}`;
+        return `<li class="${racer.isPlayer ? 'is-player' : ''} ${racer.eliminated ? 'is-out' : ''}">
           <span class="pos">${racer.position}</span>
           <span class="name">${racer.name}</span>
           <span class="gap">${gap}</span>
@@ -429,6 +521,14 @@ export class HudManager {
     this.centerMsg.classList.remove('show');
   }
 
+  private clearToast(): void {
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.toastEl.classList.remove('show');
+  }
+
   showToast(text: string, durationMs = 1400): void {
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastEl.textContent = text;
@@ -444,15 +544,85 @@ export class HudManager {
   /* ------------------------------------------------------------------ */
 
   showResults(result: RaceResult, isNewRecord: boolean): void {
-    this.resultsKicker.textContent =
-      result.mode === 'TIME_TRIAL'
-        ? '计时赛完成 // TIME TRIAL COMPLETE'
-        : result.position === 1
-          ? '胜利 // VICTORY'
-          : '比赛完成 // RACE COMPLETE';
-    this.resultsPlace.textContent =
-      result.mode === 'TIME_TRIAL' ? '完成' : `P${result.position}`;
+    const medalLabel =
+      result.driftMedal === 'GOLD'
+        ? '金牌 // GOLD'
+        : result.driftMedal === 'SILVER'
+          ? '银牌 // SILVER'
+          : result.driftMedal === 'BRONZE'
+            ? '铜牌 // BRONZE'
+            : '完成 // COMPLETE';
+    if (result.mode === 'DRIFT_ATTACK') {
+      this.resultsKicker.textContent = '漂移积分结算 // DRIFT RESULTS';
+      this.resultsPlace.textContent = medalLabel.split(' // ')[0]!;
+    } else if (result.mode === 'ELIMINATION') {
+      this.resultsKicker.textContent = result.eliminated
+        ? '淘汰出局 // ELIMINATED'
+        : '淘汰赛完成 // ELIMINATION COMPLETE';
+      this.resultsPlace.textContent = result.eliminated ? '出局' : `P${result.position}`;
+    } else if (result.mode === 'HOT_PURSUIT') {
+      this.resultsKicker.textContent = result.caught
+        ? '被拘捕 // BUSTED'
+        : '成功逃脱 // ESCAPED';
+      this.resultsPlace.textContent = result.caught ? '被捕' : '逃脱';
+    } else if (result.mode === 'CHAMPIONSHIP') {
+      this.resultsKicker.textContent = result.championshipComplete
+        ? '赛季结算 // SEASON FINAL'
+        : '锦标赛结算 // CHAMPIONSHIP';
+      this.resultsPlace.textContent = result.championshipWon
+        ? '冠军'
+        : `P${result.position}`;
+    } else {
+      this.resultsKicker.textContent =
+        result.mode === 'TIME_TRIAL'
+          ? '计时赛完成 // TIME TRIAL COMPLETE'
+          : result.position === 1
+            ? '胜利 // VICTORY'
+            : '比赛完成 // RACE COMPLETE';
+      this.resultsPlace.textContent =
+        result.mode === 'TIME_TRIAL' ? '完成' : `P${result.position}`;
+    }
     this.resultsSub.textContent = `${result.trackName} · ${result.laps} 圈 // LAPS`;
+
+    let v2Text = '';
+    if (result.mode === 'DRIFT_ATTACK') {
+      v2Text = `漂移积分 // SCORE ${(result.driftScore ?? 0).toLocaleString('en-US')} · ${medalLabel}`;
+    } else if (result.mode === 'ELIMINATION') {
+      v2Text = result.eliminated
+        ? '淘汰赛 // ELIMINATION · 出局 // OUT'
+        : '淘汰赛 // ELIMINATION · 存活完赛 // SURVIVED';
+    } else if (result.mode === 'HOT_PURSUIT') {
+      v2Text = result.caught
+        ? '通缉令 // HOT PURSUIT · 被拘捕 // BUSTED'
+        : '通缉令 // HOT PURSUIT · 成功逃脱 // ESCAPED';
+    } else if (result.mode === 'CHAMPIONSHIP') {
+      const tier =
+        result.championshipTier === 'LEGEND'
+          ? '传奇杯'
+          : result.championshipTier === 'MASTER'
+            ? '大师杯'
+            : '新秀杯';
+      v2Text = `${tier} · +${result.championshipPoints ?? 0} 分 · 第 ${result.championshipRound ?? 1}/3 站`;
+      if (result.championshipComplete) {
+        v2Text += result.championshipWon
+          ? ' · 赛季冠军 // CHAMPION'
+          : ' · 赛季结束 // SEASON OVER';
+      }
+      if (result.championshipUnlocked) {
+        v2Text += ' · APEX-PROTO 已解锁';
+      }
+    }
+    this.resultsV2.textContent = v2Text;
+    this.resultsV2.classList.toggle('is-hidden', v2Text.length === 0);
+
+    this.champNextBtn.classList.toggle('is-hidden', result.mode !== 'CHAMPIONSHIP');
+    const champNextLabel = this.champNextBtn.querySelector<HTMLElement>('.btn-label');
+    if (champNextLabel) {
+      champNextLabel.textContent =
+        result.mode === 'CHAMPIONSHIP' && result.championshipComplete
+          ? '新赛季 // NEW SEASON'
+          : '下一站 // NEXT ROUND';
+    }
     this.resultsTotal.textContent = formatTimeMs(result.totalTimeMs);
     this.resultsBest.textContent = formatTimeMs(result.bestLapMs);
     this.resultsTopSpeed.textContent = `${Math.round(result.topSpeedKmh)} KM/H`;
@@ -470,6 +640,11 @@ export class HudManager {
       })
       .join('');
 
+    this.clearMessage();
+    this.clearToast();
+    this.eliminationHud.classList.add('is-hidden');
+    this.driftHud.classList.add('is-hidden');
+    this.pursuitHud.classList.add('is-hidden');
     this.pauseScreen.classList.add('is-hidden');
     this.resultsScreen.classList.remove('is-hidden');
     this.touchControls.classList.add('is-hidden');

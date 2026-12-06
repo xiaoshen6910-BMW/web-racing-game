@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TrackConfig } from '../types/game';
+import type { TrackConfig, WeatherType } from '../types/game';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const DASH = new THREE.Color('#c6d9e8');
@@ -591,6 +591,11 @@ export class TrackView {
   private readonly materials: THREE.Material[] = [];
   private readonly textures: THREE.Texture[] = [];
   private readonly bridgeRuns: { start: number; count: number }[] = [];
+  private roadMaterial: THREE.MeshStandardMaterial | null = null;
+  private wetOverlay: THREE.Mesh | null = null;
+  private wetMaterial: THREE.MeshPhysicalMaterial | null = null;
+  private skyMaterial: THREE.ShaderMaterial | null = null;
+  private weather: WeatherType = 'MIDNIGHT_NEON';
 
   constructor(config: TrackConfig) {
     this.config = config;
@@ -663,6 +668,7 @@ export class TrackView {
         depthWrite: false,
       }),
     );
+    this.skyMaterial = skyMaterial;
     const sky = new THREE.Mesh(new THREE.SphereGeometry(4200, 32, 20), skyMaterial);
     group.add(sky);
 
@@ -712,6 +718,33 @@ export class TrackView {
     );
     const road = new THREE.Mesh(buildRibbon(path, -half, half, 0.02, 6), roadMaterial);
     group.add(road);
+    this.roadMaterial = roadMaterial;
+
+    // A second, ultra-smooth additive skin catches the PMREM neon environment
+    // during rain, producing wet-road reflections without external textures.
+    this.wetMaterial = this.adoptMaterial(
+      new THREE.MeshPhysicalMaterial({
+        color: this.config.neonColor,
+        metalness: 0.45,
+        roughness: 0.08,
+        clearcoat: 1,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.6,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const wetOverlay = new THREE.Mesh(
+      buildRibbon(path, -half + 0.15, half - 0.15, 0.045, 4),
+      this.wetMaterial,
+    );
+    wetOverlay.renderOrder = 1;
+    wetOverlay.visible = false;
+    this.wetOverlay = wetOverlay;
+    group.add(wetOverlay);
 
     /* Kerbs / run-off --------------------------------------------- */
     const kerbA = new THREE.Color().copy(neon);
@@ -1700,6 +1733,41 @@ export class TrackView {
     poles.instanceMatrix.needsUpdate = true;
     glows.instanceMatrix.needsUpdate = true;
     this.group.add(poles, glows);
+  }
+
+  /** Weather-specific road response: rain gets a reflective, lower-grip sheen. */
+  setWeather(weather: WeatherType): void {
+    this.weather = weather;
+    const wet = weather === 'HEAVY_RAIN';
+    const sunset = weather === 'SUNSET_CLEAR';
+    if (this.skyMaterial) {
+      const top = new THREE.Color(this.config.skyColor);
+      const bottom = new THREE.Color(this.config.fogColor);
+      if (wet) {
+        top.lerp(new THREE.Color('#02060e'), 0.62);
+        bottom.lerp(new THREE.Color('#071220'), 0.58);
+      } else if (sunset) {
+        top.lerp(new THREE.Color('#2b0713'), 0.42);
+        bottom.lerp(new THREE.Color('#7e2c1c'), 0.34);
+      }
+      (this.skyMaterial.uniforms.topColor!.value as THREE.Color).copy(top);
+      (this.skyMaterial.uniforms.bottomColor!.value as THREE.Color).copy(bottom);
+    }
+    if (this.roadMaterial) {
+      this.roadMaterial.roughness = wet ? 0.26 : 0.68;
+      this.roadMaterial.metalness = wet ? 0.66 : 0.28;
+      this.roadMaterial.envMapIntensity = wet ? 1.25 : 1;
+    }
+    if (this.wetMaterial) {
+      this.wetMaterial.opacity = wet ? 0.16 : 0;
+    }
+    if (this.wetOverlay) {
+      this.wetOverlay.visible = wet;
+    }
+  }
+
+  get currentWeather(): WeatherType {
+    return this.weather;
   }
 
   /** Gentle pulse animation for boost pads. */

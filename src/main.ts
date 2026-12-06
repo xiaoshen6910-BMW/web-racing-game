@@ -2,11 +2,15 @@ import './style.css';
 import * as THREE from 'three';
 import type {
   CarConfig,
+  ChampionshipState,
+  FlameColor,
   GameMode,
   GameState,
   RaceResult,
   TrackConfig,
   UpgradeKeyLike,
+  WeatherType,
+  WheelStyle,
 } from './types/game';
 import {
   ARCHETYPE_LABEL,
@@ -17,19 +21,18 @@ import {
   getCarById,
   resolveCarStats,
 } from './config/cars';
-import {
-  DIFFICULTY_LABEL,
-  TRACKS,
-  getTrackById,
-  trackDisplayName,
-} from './config/tracks';
+import { TRACKS, getTrackById, trackDisplayName } from './config/tracks';
 import { TrackPath, TrackView } from './core/TrackBuilder';
 import { CarMesh } from './core/CarMesh';
+import type { CarMeshOptions } from './core/CarMesh';
 import { VehiclePhysics } from './core/Physics';
 import { CameraRig } from './core/CameraRig';
 import { InputManager } from './core/InputManager';
 import { RaceManager } from './core/RaceManager';
 import { SparkParticles } from './core/SparkParticles';
+import { WeatherSystem } from './core/WeatherSystem';
+import { DailyBountyManager } from './core/DailyBountyManager';
+import { decodeChallenge, encodeChallenge } from './core/ChallengeCode';
 import { BotDriver, BOT_PROFILES } from './ai/BotDriver';
 import { SynthAudio } from './audio/SynthAudio';
 import { HudManager, applyCssTheme, formatTimeMs } from './ui/HudManager';
@@ -82,6 +85,67 @@ const UPGRADE_META: { key: UpgradeKeyLike; label: string; description: string }[
   { key: 'nitroLevel', label: '氮气 // NITRO', description: '+5% 氮气效率' },
 ];
 
+const UNDERGLOW_PRESETS: { value: string; label: string }[] = [
+  { value: 'NONE', label: '关闭 // OFF' },
+  { value: '#00f0ff', label: '青 // CYAN' },
+  { value: '#ff2a85', label: '粉 // PINK' },
+  { value: '#ffbe0b', label: '金 // GOLD' },
+  { value: '#39ff88', label: '绿 // GREEN' },
+  { value: '#7c4dff', label: '紫 // VIOLET' },
+];
+
+const WHEEL_STYLES: { value: WheelStyle; label: string }[] = [
+  { value: 'SPOKE_5', label: '五辐 // SPOKE 5' },
+  { value: 'MULTI_SPOKE', label: '多辐 // MULTI' },
+  { value: 'AERO_DISC', label: '气动盘 // AERO' },
+];
+
+const FLAME_STYLES: { value: FlameColor; label: string; color: string }[] = [
+  { value: 'CYAN_BLUE', label: '青蓝 // CYAN', color: '#2fc8ff' },
+  { value: 'NEON_PURPLE', label: '紫红 // PURPLE', color: '#ff3cac' },
+  { value: 'SOLAR_GOLD', label: '日金 // GOLD', color: '#ffb347' },
+  { value: 'TOXIC_GREEN', label: '毒绿 // TOXIC', color: '#39ff88' },
+];
+
+const MODE_RULES: Record<GameMode, { title: string; text: string }> = {
+  TIME_TRIAL: {
+    title: '计时赛 // TIME TRIAL',
+    text: '单人挑战圈速，最佳幽灵车同步领跑；刷新赛道纪录可获得额外积分。',
+  },
+  AI_RACE: {
+    title: 'AI 排位赛 // AI RIVALS',
+    text: '与 5 台 AI 赛车同场竞速，按最终名次结算积分与奖金。',
+  },
+  ELIMINATION: {
+    title: '淘汰赛 // ELIMINATION',
+    text: '每 20 秒淘汰排名最后一位的赛车；末位倒计时会变红，坚持到最后。',
+  },
+  DRIFT_ATTACK: {
+    title: '漂移积分王 // DRIFT ATTACK',
+    text: '连续漂移累积积分与 x1~x5 连击；撞墙会清空积分，冲金银铜牌。',
+  },
+  HOT_PURSUIT: {
+    title: '警车通缉令 // HOT PURSUIT',
+    text: '三台警车追击；碰撞损失 HP，穿过检查点修复车辆，坚持完成比赛逃脱。',
+  },
+  CHAMPIONSHIP: {
+    title: '生涯锦标赛 // CHAMPIONSHIP',
+    text: '三阶三站积分制；每站按名次获得积分，传奇杯夺冠解锁 APEX-PROTO。',
+  },
+};
+
+const CHAMPIONSHIP_POINTS = [25, 18, 15, 12, 10, 8];
+const CHAMPIONSHIP_TRACKS: Record<ChampionshipState['tier'], readonly string[]> = {
+  ROOKIE: ['monza-temple', 'monaco-harbor', 'suzuka-figure-8'],
+  MASTER: ['spa-forest', 'laguna-corkscrew', 'nurburg-green-hell'],
+  LEGEND: ['nurburg-green-hell', 'spa-forest', 'monza-temple'],
+};
+const TIER_LABEL: Record<ChampionshipState['tier'], string> = {
+  ROOKIE: '新秀杯 // ROOKIE',
+  MASTER: '大师杯 // MASTER',
+  LEGEND: '传奇杯 // LEGEND',
+};
+
 const urlParams = new URLSearchParams(window.location.search);
 const initialTrack = TRACKS[clampIndex(urlParams.get('track'), TRACKS.length)] ?? TRACKS[0]!;
 const initialMode: GameMode = urlParams.get('mode') === 'ai' ? 'AI_RACE' : 'TIME_TRIAL';
@@ -112,11 +176,34 @@ class GameApp {
   private readonly paintSwatchesEl = mustGet('paint-swatches');
   private readonly upgradeListEl = mustGet('upgrade-list');
   private readonly garageStatsEl = mustGet('garage-stats');
+  private readonly underglowSwatchesEl = mustGet('underglow-swatches');
+  private readonly wheelStyleEl = mustGet('wheel-style-options');
+  private readonly flameStyleEl = mustGet('flame-style-options');
+  private readonly tuneGripEl = mustGet<HTMLInputElement>('tune-grip');
+  private readonly tuneSpeedEl = mustGet<HTMLInputElement>('tune-speed');
+  private readonly tuneGripValueEl = mustGet('tune-grip-value');
+  private readonly tuneSpeedValueEl = mustGet('tune-speed-value');
   private readonly menuToastEl = mustGet('menu-toast');
   private readonly flashEl = mustGet('fx-flash');
   private readonly ghostToggleEl = mustGet<HTMLButtonElement>('btn-ghost');
   private readonly ghostToggleStateEl = mustGet('ghost-toggle-state');
+  private readonly modeRulesTitleEl = mustGet('mode-rules-title');
+  private readonly modeRulesTextEl = mustGet('mode-rules-text');
   private readonly sparkSystem = new SparkParticles();
+  private readonly weatherSystem = new WeatherSystem();
+  private readonly dailyManager = new DailyBountyManager(this.save);
+  private readonly dailyModal = mustGet('daily-modal');
+  private readonly dailyListEl = mustGet('daily-list');
+  private readonly dailyDateEl = mustGet('daily-date');
+  private readonly dailyBadgeEl = mustGet('daily-badge');
+  private readonly challengeModal = mustGet('challenge-modal');
+  private readonly challengeCodeEl = mustGet<HTMLTextAreaElement>('challenge-code');
+  private readonly challengeStatusEl = mustGet('challenge-status');
+  private readonly photoOverlay = mustGet('photo-overlay');
+  private readonly photoCaptureBtn = mustGet<HTMLButtonElement>('photo-capture');
+  private readonly photoExitBtn = mustGet<HTMLButtonElement>('photo-exit');
+  private readonly finishCinematicEl = mustGet('finish-cinematic');
+  private readonly champNextBtn = mustGet<HTMLButtonElement>('btn-champ-next');
 
   private hud!: HudManager;
   private trackView!: TrackView;
@@ -131,12 +218,22 @@ class GameApp {
   private selectedTrackId = initialTrack.id;
   private selectedCarId = this.save.selectedCarId;
   private playerPaint = this.save.selectedColor;
+  private weather: WeatherType = this.save.weather;
   private garageCarId: string | null = null;
   private garagePaint = '';
   private garagePreviewMesh: CarMesh | null = null;
   private garagePreviewAngle = 0;
   private ghostEnabled = true;
   private paused = false;
+  private photoMode = false;
+  private photoYaw = 0;
+  private photoPitch = 0.28;
+  private photoDistance = 9;
+  private photoDragging = false;
+  private photoLastX = 0;
+  private photoLastY = 0;
+  private finishCinematic = false;
+  private finishCinematicStart = 0;
   private elapsed = 0;
   private accumulator = 0;
   private lastFrame = 0;
@@ -165,6 +262,7 @@ class GameApp {
     this.setupReflectionEnvironment();
     this.setupEnvironment();
     this.scene.add(this.sparkSystem.points);
+    this.scene.add(this.weatherSystem.object);
 
     if (urlParams.get('car') !== null) {
       const candidate = CARS[clampIndex(urlParams.get('car'), CARS.length)];
@@ -199,6 +297,7 @@ class GameApp {
       this.resumeGame();
       this.showMenu();
     };
+    this.hud.onChampNext = () => this.startNextChampionship();
     this.hud.setMute(this.audio.isMuted);
     this.hud.setBestLap(this.save.getBestLap(this.trackConfig.id)?.timeMs ?? null);
 
@@ -323,13 +422,26 @@ class GameApp {
     this.warmLight = warm;
   }
 
+  private get weatherGrip(): number {
+    return this.weather === 'HEAVY_RAIN' ? 0.86 : 1;
+  }
+
   private applyTrackTheme(track: TrackConfig): void {
-    this.scene.fog = new THREE.FogExp2(track.fogColor, 0.00135);
-    this.scene.background = new THREE.Color(track.skyColor);
-    this.hemiLight.color.set(track.skyColor);
-    this.hemiLight.groundColor.set(track.fogColor);
+    const wet = this.weather === 'HEAVY_RAIN';
+    const sunset = this.weather === 'SUNSET_CLEAR';
+    const sky = wet ? '#02060e' : sunset ? '#200712' : track.skyColor;
+    const fog = wet ? '#050c17' : sunset ? '#3c1522' : track.fogColor;
+    this.scene.fog = new THREE.FogExp2(fog, wet ? 0.002 : 0.00135);
+    this.scene.background = new THREE.Color(sky);
+    this.hemiLight.color.set(sky);
+    this.hemiLight.groundColor.set(fog);
+    this.hemiLight.intensity = wet ? 0.82 : 1.1;
     this.rimLight.color.set(track.neonColor);
-    this.warmLight.color.set(track.neonColor);
+    this.rimLight.intensity = wet ? 1.15 : 1.5;
+    this.warmLight.color.set(wet ? '#4f86ff' : sunset ? '#ff6b35' : track.neonColor);
+    this.warmLight.intensity = wet ? 10 : 18;
+    this.trackView?.setWeather(this.weather);
+    this.weatherSystem.setWeather(this.weather);
     applyCssTheme(track.neonColor);
   }
 
@@ -356,9 +468,13 @@ class GameApp {
     this.trackView = new TrackView(track);
     this.scene.add(this.trackView.group);
 
+    const visual = this.save.visualCustom;
     this.carMesh = new CarMesh(car, {
       primaryColor: paint,
       accentColor: accentFor(paint),
+      underglowColor: visual.underglowColor,
+      wheelStyle: visual.wheelStyle,
+      flameColor: visual.flameColor,
     });
     this.scene.add(this.carMesh.group, this.carMesh.effectsRoot);
 
@@ -366,7 +482,9 @@ class GameApp {
       this.trackView.path,
       car,
       this.save.getUpgrades(car.id),
+      this.save.proTuning,
     );
+    this.physics.setSurfaceGrip(this.weatherGrip);
     this.attachPhysicsCallbacks();
     this.physics.reset(0.004, 0);
     this.carMesh.setTransform(this.physics.position, this.physics.heading, this.physics.pitch);
@@ -386,6 +504,7 @@ class GameApp {
       this.cameraRig.addShake(intensity);
       this.audio.playCollision(intensity);
       this.flashScreen();
+      this.race?.onPlayerWallHit(intensity);
     };
     this.physics.onDriftEnd = (charge) => {
       this.audio.playDriftEnd(charge / 100);
@@ -404,7 +523,9 @@ class GameApp {
       this.trackView.path,
       this.carConfig,
       this.save.getUpgrades(this.carConfig.id),
+      this.save.proTuning,
     );
+    this.physics.setSurfaceGrip(this.weatherGrip);
     this.attachPhysicsCallbacks();
     this.physics.reset(0.004, 0);
     this.carMesh.setTransform(this.physics.position, this.physics.heading, this.physics.pitch);
@@ -438,12 +559,78 @@ class GameApp {
       this.startRace();
     });
     mustGet('btn-garage').addEventListener('click', () => this.openGarage(this.selectedCarId));
+    mustGet('btn-daily').addEventListener('click', () => this.openDaily());
+    mustGet('btn-challenge').addEventListener('click', () => this.openChallenge());
+    mustGet('daily-close').addEventListener('click', () => this.closeDaily());
+    mustGet('challenge-close').addEventListener('click', () => this.closeChallenge());
+    document
+      .querySelectorAll<HTMLElement>('[data-close-daily]')
+      .forEach((el) => el.addEventListener('click', () => this.closeDaily()));
+    document
+      .querySelectorAll<HTMLElement>('[data-close-challenge]')
+      .forEach((el) => el.addEventListener('click', () => this.closeChallenge()));
+    this.dailyListEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.daily-claim');
+      const id = target?.dataset.claim;
+      if (id) this.claimDaily(id);
+    });
+    mustGet('challenge-copy').addEventListener('click', () => this.copyChallengeCode());
+    mustGet('challenge-load').addEventListener('click', () => this.loadChallengeCode());
+    this.champNextBtn.addEventListener('click', () => this.startNextChampionship());
+    mustGet('btn-photo').addEventListener('click', () => this.startPhotoMode());
+    this.photoCaptureBtn.addEventListener('click', () => this.capturePhoto());
+    this.photoExitBtn.addEventListener('click', () => this.stopPhotoMode());
+    const photoCanvas = this.renderer.domElement;
+    photoCanvas.addEventListener('pointerdown', (event) => {
+      if (!this.photoMode) return;
+      this.photoDragging = true;
+      this.photoLastX = event.clientX;
+      this.photoLastY = event.clientY;
+      photoCanvas.setPointerCapture(event.pointerId);
+    });
+    photoCanvas.addEventListener('pointermove', (event) => {
+      if (!this.photoMode || !this.photoDragging) return;
+      const dx = event.clientX - this.photoLastX;
+      const dy = event.clientY - this.photoLastY;
+      this.photoLastX = event.clientX;
+      this.photoLastY = event.clientY;
+      this.photoYaw -= dx * 0.006;
+      this.photoPitch = THREE.MathUtils.clamp(
+        this.photoPitch + dy * 0.004,
+        -0.05,
+        0.95,
+      );
+    });
+    const endPhotoDrag = (): void => {
+      this.photoDragging = false;
+    };
+    photoCanvas.addEventListener('pointerup', endPhotoDrag);
+    photoCanvas.addEventListener('pointercancel', endPhotoDrag);
+    photoCanvas.addEventListener(
+      'wheel',
+      (event) => {
+        if (!this.photoMode) return;
+        event.preventDefault();
+        this.photoDistance = THREE.MathUtils.clamp(
+          this.photoDistance + event.deltaY * 0.008,
+          3.5,
+          24,
+        );
+      },
+      { passive: false },
+    );
     this.ghostToggleEl.addEventListener('click', () => this.toggleGhost());
+    document.querySelectorAll<HTMLButtonElement>('.weather-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const weather = button.dataset.weather as WeatherType | undefined;
+        if (weather) this.setWeather(weather);
+      });
+    });
 
     document.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((button) => {
       button.addEventListener('click', () => {
         const mode = button.dataset.mode;
-        if (mode === 'TIME_TRIAL' || mode === 'AI_RACE') this.setMode(mode);
+        if (mode && mode in MODE_RULES) this.setMode(mode as GameMode);
       });
     });
 
@@ -487,9 +674,42 @@ class GameApp {
       if (key) this.buyUpgrade(key);
     });
 
+    this.underglowSwatchesEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLElement>('.style-option');
+      const color = target?.dataset.underglow;
+      if (color) this.applyUnderglow(color);
+    });
+    this.wheelStyleEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLElement>('.style-option');
+      const style = target?.dataset.wheel as WheelStyle | undefined;
+      if (style) this.applyWheelStyle(style);
+    });
+    this.flameStyleEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLElement>('.style-option');
+      const color = target?.dataset.flame as FlameColor | undefined;
+      if (color) this.applyFlameColor(color);
+    });
+    this.tuneGripEl.addEventListener('input', () => this.applyProTuning());
+    this.tuneSpeedEl.addEventListener('input', () => this.applyProTuning());
+
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', (event) => {
       if (event.code === 'Escape') {
+        if (this.photoMode) {
+          event.preventDefault();
+          this.stopPhotoMode();
+          return;
+        }
+        if (!this.dailyModal.classList.contains('is-hidden')) {
+          event.preventDefault();
+          this.closeDaily();
+          return;
+        }
+        if (!this.challengeModal.classList.contains('is-hidden')) {
+          event.preventDefault();
+          this.closeChallenge();
+          return;
+        }
         if (!this.garageModal.classList.contains('is-hidden')) {
           event.preventDefault();
           this.closeGarage();
@@ -542,10 +762,25 @@ class GameApp {
 
     const record = this.save.getBestLap(this.selectedTrackId);
     this.menuBestLapEl.textContent = record ? formatTimeMs(record.timeMs) : '--:--.---';
+    const rules = MODE_RULES[this.selectedMode];
+    this.modeRulesTitleEl.textContent = rules.title;
+    const championship = this.save.championship;
+    this.modeRulesTextEl.textContent =
+      this.selectedMode === 'CHAMPIONSHIP'
+        ? `${rules.text} 当前：${TIER_LABEL[championship.tier]} · 第 ${championship.currentRound + 1}/3 站。`
+        : rules.text;
     this.startModeLabel.textContent =
       this.selectedMode === 'AI_RACE'
         ? `AI 排位赛 // AI RIVALS · 6 车`
-        : `计时赛 // TIME TRIAL · ${this.trackConfig.laps} 圈`;
+        : this.selectedMode === 'ELIMINATION'
+          ? `淘汰赛 // ELIMINATION · 20 秒淘汰`
+          : this.selectedMode === 'DRIFT_ATTACK'
+            ? `漂移积分王 // DRIFT ATTACK · ${this.trackConfig.laps} 圈`
+            : this.selectedMode === 'HOT_PURSUIT'
+              ? `警车通缉令 // HOT PURSUIT · 逃脱`
+              : this.selectedMode === 'CHAMPIONSHIP'
+                ? `生涯锦标赛 // CHAMPIONSHIP · 第 ${this.save.championship.currentRound + 1} 站`
+                : `计时赛 // TIME TRIAL · ${this.trackConfig.laps} 圈`;
 
     this.ghostToggleEl.classList.toggle('is-hidden', this.selectedMode !== 'TIME_TRIAL');
     this.ghostToggleEl.classList.toggle('is-off', !this.ghostEnabled);
@@ -553,10 +788,16 @@ class GameApp {
     this.ghostToggleStateEl.textContent = this.ghostEnabled
       ? '开启 // ON'
       : '关闭 // OFF';
+    document.querySelectorAll<HTMLButtonElement>('.weather-btn').forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.weather === this.weather);
+    });
 
     this.renderTrackCards();
     this.renderCarCards();
     this.renderCarStats();
+    const dailyClaimable = this.dailyManager.claimableCount;
+    this.dailyBadgeEl.textContent = String(dailyClaimable);
+    this.dailyBadgeEl.classList.toggle('is-hidden', dailyClaimable === 0);
 
     if (!this.garageModal.classList.contains('is-hidden') && this.garageCarId) {
       this.renderGarage();
@@ -569,8 +810,8 @@ class GameApp {
       return `<button class="track-card ${active}" data-track="${track.id}" type="button">
         <canvas class="track-thumb" width="112" height="76"></canvas>
         <span class="track-info">
-          <b>${trackDisplayName(track)}</b>
-          <em>${DIFFICULTY_LABEL[track.difficulty]} · ${track.roadWidth}M · ${track.laps} 圈</em>
+          <b>${track.nameZh ?? trackDisplayName(track)}</b>
+          <em>${track.name} · ${track.laps} 圈</em>
         </span>
         <span class="track-diff">0${track.difficulty}</span>
       </button>`;
@@ -663,7 +904,9 @@ class GameApp {
   }
 
   private renderCarCards(): void {
-    this.carListEl.innerHTML = CARS.map((car) => {
+    this.carListEl.innerHTML = CARS.filter(
+      (car) => !car.hidden || this.save.isCarUnlocked(car.id),
+    ).map((car) => {
       const unlocked = this.save.isCarUnlocked(car.id);
       const selected = car.id === this.selectedCarId;
       const active = selected ? 'is-active' : '';
@@ -687,7 +930,7 @@ class GameApp {
 
   private renderCarStats(): void {
     const upgrades = this.save.getUpgrades(this.carConfig.id);
-    const stats = resolveCarStats(this.carConfig, upgrades);
+    const stats = resolveCarStats(this.carConfig, upgrades, this.save.proTuning);
     const rows: [string, number, string][] = [
       ['极速', barPercent(stats.maxSpeed, 84), `${Math.round(stats.maxSpeed * 3.6)}`],
       ['加速', barPercent(stats.acceleration, 34), `${stats.acceleration.toFixed(1)}`],
@@ -718,7 +961,82 @@ class GameApp {
       this.race.dispose();
       this.race = null;
     }
+    if (mode === 'CHAMPIONSHIP') this.syncChampionshipTrack();
     this.renderMenu();
+  }
+
+  private championshipTrackId(): string {
+    const state = this.save.championship;
+    const tracks = CHAMPIONSHIP_TRACKS[state.tier];
+    return tracks[Math.min(2, Math.max(0, state.currentRound))] ?? tracks[0]!;
+  }
+
+  private syncChampionshipTrack(): void {
+    if (this.selectedMode !== 'CHAMPIONSHIP') return;
+    const track = getTrackById(this.championshipTrackId());
+    if (this.selectedTrackId !== track.id) {
+      this.selectedTrackId = track.id;
+      this.buildSession(track, this.carConfig, this.playerPaint);
+    }
+  }
+
+  private updateChampionshipAfterRace(result: RaceResult): void {
+    const state = this.save.championship;
+    const standings = this.race?.getStandings() ?? [];
+    const next: ChampionshipState = {
+      ...state,
+      standings: { ...state.standings },
+    };
+    for (const entry of standings) {
+      const points = CHAMPIONSHIP_POINTS[Math.min(entry.position - 1, CHAMPIONSHIP_POINTS.length - 1)] ?? 0;
+      next.standings[entry.id] = (next.standings[entry.id] ?? 0) + points;
+    }
+    const playerEntry = standings.find((entry) => entry.isPlayer);
+    const playerPoints = CHAMPIONSHIP_POINTS[Math.min((playerEntry?.position ?? 1) - 1, CHAMPIONSHIP_POINTS.length - 1)] ?? 0;
+    result.championshipPoints = playerPoints;
+    result.championshipRound = state.currentRound + 1;
+    result.championshipTier = state.tier;
+    result.championshipComplete = false;
+    result.championshipWon = false;
+
+    if (state.currentRound < 2) {
+      next.currentRound = state.currentRound + 1;
+      this.save.setChampionship(next);
+      return;
+    }
+
+    result.championshipComplete = true;
+    const values = Object.values(next.standings);
+    const best = values.length > 0 ? Math.max(...values) : 0;
+    const won = (playerEntry ? next.standings.player ?? playerPoints : playerPoints) >= best;
+    result.championshipWon = won;
+    if (won) {
+      if (state.tier === 'ROOKIE') {
+        next.tier = 'MASTER';
+        next.currentRound = 0;
+        next.standings = {};
+      } else if (state.tier === 'MASTER') {
+        next.tier = 'LEGEND';
+        next.currentRound = 0;
+        next.standings = {};
+      } else {
+        this.save.unlockCar('apex-proto');
+        result.championshipUnlocked = true;
+        next.currentRound = 0;
+        next.standings = {};
+      }
+    } else {
+      next.currentRound = 0;
+      next.standings = {};
+    }
+    this.save.setChampionship(next);
+  }
+
+  private startNextChampionship(): void {
+    if (this.selectedMode !== 'CHAMPIONSHIP') return;
+    this.hud.hideResults();
+    this.syncChampionshipTrack();
+    this.startRace();
   }
 
   private toggleGhost(): void {
@@ -733,8 +1051,105 @@ class GameApp {
     );
   }
 
+  private setWeather(weather: WeatherType): void {
+    if (this.state !== 'MENU') return;
+    if (this.weather === weather) return;
+    this.weather = weather;
+    this.save.setWeather(weather);
+    this.physics?.setSurfaceGrip(this.weatherGrip);
+    this.applyTrackTheme(this.trackConfig);
+    this.renderMenu();
+    const label =
+      weather === 'HEAVY_RAIN'
+        ? '暴雨 // HEAVY RAIN'
+        : weather === 'SUNSET_CLEAR'
+          ? '黄昏 // SUNSET'
+          : '午夜 // MIDNIGHT';
+    this.showMenuToast(`天气切换：${label}`);
+  }
+
+  private currentCarMeshOptions(paint: string): CarMeshOptions {
+    const visual = this.save.visualCustom;
+    return {
+      primaryColor: paint,
+      accentColor: accentFor(paint),
+      underglowColor: visual.underglowColor,
+      wheelStyle: visual.wheelStyle,
+      flameColor: visual.flameColor,
+    };
+  }
+
+  private rebuildPlayerCarMesh(): void {
+    if (!this.carMesh) return;
+    const position = this.physics.position.clone();
+    const heading = this.physics.heading;
+    const pitch = this.physics.pitch;
+    const wasVisible = this.carMesh.group.visible;
+    this.scene.remove(this.carMesh.group);
+    this.scene.remove(this.carMesh.effectsRoot);
+    this.carMesh.dispose();
+    this.carMesh = new CarMesh(this.carConfig, this.currentCarMeshOptions(this.playerPaint));
+    this.scene.add(this.carMesh.group, this.carMesh.effectsRoot);
+    this.carMesh.setTransform(position, heading, pitch);
+    this.carMesh.group.visible = wasVisible;
+    this.carMesh.effectsRoot.visible = wasVisible;
+    this.refreshDebug();
+  }
+
+  private refreshGaragePreviewVisual(): void {
+    if (this.garageCarId) this.buildGaragePreview();
+    this.rebuildPlayerCarMesh();
+    this.renderGarage();
+    this.renderMenu();
+  }
+
+  private applyUnderglow(color: string): void {
+    if (this.state !== 'MENU' || !this.garageCarId) return;
+    this.save.setUnderglowColor(color);
+    this.refreshGaragePreviewVisual();
+    this.showMenuToast(`底盘灯已更新 // UNDERGLOW`);
+  }
+
+  private applyWheelStyle(style: WheelStyle): void {
+    if (this.state !== 'MENU' || !this.garageCarId) return;
+    this.save.setWheelStyle(style);
+    this.refreshGaragePreviewVisual();
+    this.showMenuToast(`轮毂样式已更新 // WHEELS`);
+  }
+
+  private applyFlameColor(color: FlameColor): void {
+    if (this.state !== 'MENU' || !this.garageCarId) return;
+    this.save.setFlameColor(color);
+    this.refreshGaragePreviewVisual();
+    this.showMenuToast(`氮气尾焰已更新 // FLAME`);
+  }
+
+  private applyProTuning(): void {
+    if (this.state !== 'MENU') return;
+    const tuning = {
+      gripVsDrift: Number.parseFloat(this.tuneGripEl.value) || 0,
+      accelVsTopSpeed: Number.parseFloat(this.tuneSpeedEl.value) || 0,
+    };
+    this.save.setProTuning(tuning);
+    this.tuneGripValueEl.textContent = tuning.gripVsDrift.toFixed(1);
+    this.tuneSpeedValueEl.textContent = tuning.accelVsTopSpeed.toFixed(1);
+    if (this.physics) {
+      Object.assign(
+        this.physics.stats,
+        resolveCarStats(this.carConfig, this.save.getUpgrades(this.carConfig.id), tuning),
+      );
+    }
+    this.renderGarage();
+    this.renderMenu();
+  }
+
   private selectTrack(trackId: string): void {
-    if (this.state !== 'MENU' || trackId === this.selectedTrackId) return;
+    if (this.state !== 'MENU') return;
+    if (this.selectedMode === 'CHAMPIONSHIP') {
+      this.showMenuToast('锦标赛赛道由赛程决定 // FIXED BY CHAMPIONSHIP');
+      return;
+    }
+    if (trackId === this.selectedTrackId) return;
     const track = getTrackById(trackId);
     this.selectedTrackId = track.id;
     this.buildSession(track, this.carConfig, this.playerPaint);
@@ -807,10 +1222,7 @@ class GameApp {
       this.garagePaint ||
       (car.id === this.selectedCarId ? this.playerPaint : car.primaryColor);
     this.garagePaint = paint;
-    const mesh = new CarMesh(car, {
-      primaryColor: paint,
-      accentColor: accentFor(paint),
-    });
+    const mesh = new CarMesh(car, this.currentCarMeshOptions(paint));
     mesh.setTransform(this.physics.position, this.physics.heading, this.physics.pitch);
     this.scene.add(mesh.group);
     this.garagePreviewMesh = mesh;
@@ -834,7 +1246,9 @@ class GameApp {
     const car = getCarById(this.garageCarId);
     const upgrades = this.save.getUpgrades(car.id);
     const unlocked = this.save.isCarUnlocked(car.id);
-    const stats = resolveCarStats(car, upgrades);
+    const tuning = this.save.proTuning;
+    const visual = this.save.visualCustom;
+    const stats = resolveCarStats(car, upgrades, tuning);
     const paint = this.garagePaint || (car.id === this.selectedCarId ? this.playerPaint : car.primaryColor);
 
     this.garageCoinsEl.textContent = String(this.save.coins);
@@ -842,7 +1256,9 @@ class GameApp {
     this.garageCarArchEl.textContent = ARCHETYPE_LABEL[car.archetype];
     this.garageLiveNameEl.textContent = car.name;
 
-    this.garageCarTabsEl.innerHTML = CARS.map((candidate) => {
+    this.garageCarTabsEl.innerHTML = CARS.filter(
+      (candidate) => !candidate.hidden || this.save.isCarUnlocked(candidate.id),
+    ).map((candidate) => {
       const active = candidate.id === this.garageCarId ? 'is-active' : '';
       const locked = this.save.isCarUnlocked(candidate.id) ? '' : 'is-locked';
       return `<button class="garage-tab ${active} ${locked}" type="button" data-car-tab="${candidate.id}">${candidate.name}</button>`;
@@ -884,6 +1300,30 @@ class GameApp {
       <div class="garage-stat"><span>操控</span><b>${stats.handling.toFixed(2)}</b></div>
       <div class="garage-stat"><span>漂移</span><b>${stats.driftFactor.toFixed(2)}</b></div>
     `;
+
+    this.underglowSwatchesEl.innerHTML = UNDERGLOW_PRESETS.map(({ value, label }) => {
+      const active = value === visual.underglowColor ? 'is-active' : '';
+      const swatch =
+        value === 'NONE'
+          ? 'style="--swatch:#20232b"'
+          : `style="--swatch:${value}"`;
+      return `<button class="style-option underglow-option ${active}" type="button" data-underglow="${value}" ${swatch}>${label}</button>`;
+    }).join('');
+
+    this.wheelStyleEl.innerHTML = WHEEL_STYLES.map(({ value, label }) => {
+      const active = value === visual.wheelStyle ? 'is-active' : '';
+      return `<button class="style-option ${active}" type="button" data-wheel="${value}">${label}</button>`;
+    }).join('');
+
+    this.flameStyleEl.innerHTML = FLAME_STYLES.map(({ value, label, color }) => {
+      const active = value === visual.flameColor ? 'is-active' : '';
+      return `<button class="style-option flame-option ${active}" type="button" data-flame="${value}" style="--swatch:${color}">${label}</button>`;
+    }).join('');
+
+    this.tuneGripEl.value = tuning.gripVsDrift.toFixed(1);
+    this.tuneSpeedEl.value = tuning.accelVsTopSpeed.toFixed(1);
+    this.tuneGripValueEl.textContent = tuning.gripVsDrift.toFixed(1);
+    this.tuneSpeedValueEl.textContent = tuning.accelVsTopSpeed.toFixed(1);
   }
 
   private buyUpgrade(key: UpgradeKeyLike): void {
@@ -940,6 +1380,150 @@ class GameApp {
     }, durationMs);
   }
 
+  private openDaily(): void {
+    if (this.state !== 'MENU') return;
+    this.renderDaily();
+    this.dailyModal.classList.remove('is-hidden');
+  }
+
+  private closeDaily(): void {
+    this.dailyModal.classList.add('is-hidden');
+  }
+
+  private renderDaily(): void {
+    const bounties = this.dailyManager.ensureToday();
+    this.dailyDateEl.textContent = bounties[0]?.dateKey ?? '--';
+    this.dailyListEl.innerHTML = bounties
+      .map((bounty) => {
+        const progress = Math.min(
+          1,
+          bounty.currentValue / Math.max(1, bounty.targetValue),
+        );
+        const complete = bounty.currentValue >= bounty.targetValue;
+        const state = bounty.claimed
+          ? '已领取 // CLAIMED'
+          : complete
+            ? '领取 // CLAIM'
+            : `${bounty.currentValue}/${bounty.targetValue}`;
+        return `<div class="daily-row ${bounty.claimed ? 'is-claimed' : ''}">
+          <div class="daily-copy">
+            <b>${bounty.descriptionZh} // ${bounty.descriptionEn}</b>
+            <span>${bounty.type} · ${bounty.currentValue}/${bounty.targetValue}</span>
+            <div class="daily-track"><i style="width:${(progress * 100).toFixed(1)}%"></i></div>
+          </div>
+          <div class="daily-side">
+            <b>+${bounty.rewardCoins} CR</b>
+            <button class="daily-claim" type="button" data-claim="${bounty.id}" ${bounty.claimed || !complete ? 'disabled' : ''}>${state}</button>
+          </div>
+        </div>`;
+      })
+      .join('');
+    const claimable = this.dailyManager.claimableCount;
+    this.dailyBadgeEl.textContent = String(claimable);
+    this.dailyBadgeEl.classList.toggle('is-hidden', claimable === 0);
+  }
+
+  private claimDaily(id: string): void {
+    const reward = this.dailyManager.claim(id);
+    if (reward > 0) {
+      this.renderDaily();
+      this.renderMenu();
+      this.showMenuToast(`每日悬赏完成 // +${reward} CR`);
+    }
+  }
+
+  private openChallenge(): void {
+    if (this.state !== 'MENU') return;
+    this.challengeStatusEl.textContent =
+      '挑战码会在本机保存，并在计时赛中作为幽灵车回放。';
+    const existing = this.save.getGhostChallenge(this.selectedTrackId);
+    if (existing) {
+      this.challengeCodeEl.value = encodeChallenge(
+        this.selectedTrackId,
+        existing,
+        existing.label,
+      );
+    } else {
+      this.challengeCodeEl.value = '';
+    }
+    this.challengeModal.classList.remove('is-hidden');
+  }
+
+  private closeChallenge(): void {
+    this.challengeModal.classList.add('is-hidden');
+  }
+
+  private async copyChallengeCode(): Promise<void> {
+    const best = this.save.getBestLap(this.selectedTrackId);
+    if (!best) {
+      this.challengeStatusEl.textContent = '当前赛道没有最佳圈速 // NO BEST LAP';
+      return;
+    }
+    const code = encodeChallenge(this.selectedTrackId, best, 'FRIEND-GHOST');
+    this.challengeCodeEl.value = code;
+    try {
+      await navigator.clipboard.writeText(code);
+      this.challengeStatusEl.textContent = '挑战码已复制 // COPIED';
+    } catch {
+      this.challengeCodeEl.focus();
+      this.challengeCodeEl.select();
+      this.challengeStatusEl.textContent = '已选中挑战码，请按 Ctrl/Cmd+C // SELECTED';
+    }
+  }
+
+  private loadChallengeCode(): void {
+    const decoded = decodeChallenge(this.challengeCodeEl.value);
+    if (!decoded) {
+      this.challengeStatusEl.textContent = '无效挑战码 // INVALID CODE';
+      return;
+    }
+    if (!TRACKS.some((track) => track.id === decoded.trackId)) {
+      this.challengeStatusEl.textContent = '挑战码对应的赛道不存在 // UNKNOWN TRACK';
+      return;
+    }
+    this.save.setGhostChallenge(decoded.trackId, decoded.record);
+    this.ghostEnabled = true;
+    if (this.selectedMode !== 'TIME_TRIAL') this.setMode('TIME_TRIAL');
+    if (this.selectedTrackId !== decoded.trackId) {
+      this.selectTrack(decoded.trackId);
+    } else {
+      this.renderMenu();
+    }
+    this.closeChallenge();
+    this.showMenuToast('挑战幽灵已加载 // RIVAL GHOST READY');
+  }
+
+  private startPhotoMode(): void {
+    if (this.photoMode) return;
+    if (this.state !== 'COUNTDOWN' && this.state !== 'RACING') return;
+    this.paused = true;
+    this.photoYaw = this.physics.heading + Math.PI;
+    this.photoPitch = 0.28;
+    this.photoDistance = 9;
+    this.photoMode = true;
+    this.hud.hide();
+    this.photoOverlay.classList.remove('is-hidden');
+  }
+
+  private stopPhotoMode(): void {
+    if (!this.photoMode) return;
+    this.photoMode = false;
+    this.photoOverlay.classList.add('is-hidden');
+    this.cameraRig.snapTo(this.physics.position, this.physics.heading);
+    this.hud.show();
+    this.hud.showPause();
+  }
+
+  private capturePhoto(): void {
+    this.renderer.render(this.scene, this.cameraRig.camera);
+    const dataUrl = this.renderer.domElement.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `neon-velocity-${Date.now()}.png`;
+    link.click();
+    this.showMenuToast('截图已保存 // PHOTO SAVED');
+  }
+
   /* ------------------------------------------------------------------ */
   /*  Pause                                                              */
   /* ------------------------------------------------------------------ */
@@ -979,6 +1563,7 @@ class GameApp {
     this.hud.hidePause();
     this.closeGarage();
     this.clearResultsTimer();
+    if (this.selectedMode === 'CHAMPIONSHIP') this.syncChampionshipTrack();
     const appEl = document.getElementById('app');
     if (appEl) appEl.scrollTop = 0;
     this.menuScreen.classList.add('is-hidden');
@@ -1009,6 +1594,11 @@ class GameApp {
       audio: this.audio,
       save: this.save,
       ghostEnabled: this.ghostEnabled,
+      surfaceGrip: this.weatherGrip,
+      challengeGhost:
+        this.selectedMode === 'TIME_TRIAL'
+          ? this.save.getGhostChallenge(this.selectedTrackId)
+          : null,
       onFinish: (result) => this.handleFinish(result),
       onPhaseChange: (phase) => {
         if (phase === 'RACING' && this.state === 'COUNTDOWN') this.state = 'RACING';
@@ -1022,6 +1612,18 @@ class GameApp {
           if (event.intensity > 0.48) this.flashScreen();
         }
       },
+      onElimination: (event) => {
+        for (let i = 0; i < 4; i++) {
+          this.sparkSystem.emit(
+            event.position.clone().add(new THREE.Vector3(0, 0.7 + i * 0.2, 0)),
+            new THREE.Vector3(Math.cos(i * 1.7), 0.4, Math.sin(i * 1.7)),
+            1,
+          );
+        }
+        this.cameraRig.addShake(0.8);
+        this.flashScreen();
+        this.audio.playCollision(1);
+      },
     });
     return this.race;
   }
@@ -1031,11 +1633,47 @@ class GameApp {
     this.paused = false;
     this.hud.hidePause();
     this.audio.setRacing(false);
+
+    const stats = this.race?.getDailyStats();
+    if (stats) {
+      const won =
+        result.position === 1 &&
+        !result.eliminated &&
+        !result.caught &&
+        (result.mode === 'AI_RACE' ||
+          result.mode === 'ELIMINATION' ||
+          result.mode === 'CHAMPIONSHIP' ||
+          result.mode === 'HOT_PURSUIT');
+      this.dailyManager.recordRace({
+        driftSeconds: stats.driftSeconds,
+        nearMisses: stats.nearMisses,
+        nitroUsed: stats.nitroUsed,
+        won,
+      });
+    }
+
+    if (result.mode === 'CHAMPIONSHIP') {
+      this.updateChampionshipAfterRace(result);
+    }
+
     this.clearResultsTimer();
+    this.finishCinematic = true;
+    this.finishCinematicStart = this.elapsed;
+    this.finishCinematicEl.classList.remove('is-hidden');
+    this.hud.hide();
     this.resultsTimer = window.setTimeout(() => {
       this.resultsTimer = null;
+      this.finishCinematic = false;
+      this.finishCinematicEl.classList.add('is-hidden');
       this.hud.showResults(result, result.isNewBestLap);
-    }, 850);
+      this.refreshDailyBadge();
+    }, 1900);
+  }
+
+  private refreshDailyBadge(): void {
+    const count = this.dailyManager.claimableCount;
+    this.dailyBadgeEl.textContent = String(count);
+    this.dailyBadgeEl.classList.toggle('is-hidden', count === 0);
   }
 
   private clearResultsTimer(): void {
@@ -1043,6 +1681,8 @@ class GameApp {
       window.clearTimeout(this.resultsTimer);
       this.resultsTimer = null;
     }
+    this.finishCinematic = false;
+    this.finishCinematicEl.classList.add('is-hidden');
   }
 
   private showMenu(): void {
@@ -1056,6 +1696,7 @@ class GameApp {
     this.hud.hideResults();
     this.race?.dispose();
     this.race = null;
+    if (this.selectedMode === 'CHAMPIONSHIP') this.syncChampionshipTrack();
     this.physics.reset(0.004, 0);
     this.physics.finished = false;
     this.carMesh.resetEffects();
@@ -1115,6 +1756,7 @@ class GameApp {
 
     this.accumulator = Math.min(this.accumulator, 0.2);
     this.trackView.update(this.elapsed);
+    this.weatherSystem.update(dt, this.physics.position);
     this.race?.updateVisuals(dt);
     this.sparkSystem.update(dt);
     if (this.garagePreviewMesh) {
@@ -1157,6 +1799,30 @@ class GameApp {
   }
 
   private updateCamera(dt: number): void {
+    if (this.photoMode) {
+      const target = this.physics.position.clone();
+      target.y += 0.65;
+      const horizontal = Math.cos(this.photoPitch) * this.photoDistance;
+      this.cameraRig.camera.position.set(
+        target.x + Math.sin(this.photoYaw) * horizontal,
+        target.y + Math.sin(this.photoPitch) * this.photoDistance,
+        target.z + Math.cos(this.photoYaw) * horizontal,
+      );
+      this.cameraRig.camera.lookAt(target);
+      return;
+    }
+    if (this.finishCinematic) {
+      const carPos = this.physics.position;
+      const t = (this.elapsed - this.finishCinematicStart) * 0.55;
+      const radius = 7.5;
+      this.cameraRig.camera.position.set(
+        carPos.x + Math.cos(t) * radius,
+        carPos.y + 2.4 + Math.sin(t * 0.7) * 0.35,
+        carPos.z + Math.sin(t) * radius,
+      );
+      this.cameraRig.camera.lookAt(carPos.x, carPos.y + 0.75, carPos.z);
+      return;
+    }
     if (this.state === 'MENU') {
       if (this.garageCarId && this.garagePreviewMesh) {
         const carPos = this.physics.position;
@@ -1217,6 +1883,11 @@ class GameApp {
       nitroActive: this.physics.isNitroActive,
       boosting: this.physics.isBoosting,
     });
+    this.audio.setSiren(
+      this.selectedMode === 'HOT_PURSUIT' &&
+        !this.paused &&
+        (this.state === 'COUNTDOWN' || this.state === 'RACING'),
+    );
   }
 
   private updateHud(): void {
@@ -1227,6 +1898,10 @@ class GameApp {
       blindLeft: false,
       blindRight: false,
     };
+    const elimination =
+      race?.mode === 'ELIMINATION' ? race.getEliminationState() : null;
+    const drift = race?.mode === 'DRIFT_ATTACK' ? race.getDriftAttackState() : null;
+    const pursuit = race?.mode === 'HOT_PURSUIT' ? race.getPursuitState() : null;
     const speedRatio = Math.min(
       1,
       physics.speedKmh / Math.max(1, physics.stats.maxSpeed * 3.6),
@@ -1253,6 +1928,17 @@ class GameApp {
       slipstream: awareness.slipstream,
       blindLeft: awareness.blindLeft,
       blindRight: awareness.blindRight,
+      eliminationSeconds: elimination?.seconds,
+      eliminationWarning: elimination?.warning,
+      eliminationAlive: elimination?.alive,
+      driftScore: drift?.score,
+      driftCombo: drift?.combo,
+      driftProgress: drift?.progress,
+      driftActive: drift?.active,
+      pursuitHealth: pursuit?.health,
+      pursuitCheckpoints: pursuit?.checkpoints,
+      pursuitCaught: pursuit?.caught,
+      pursuitPolice: pursuit?.police,
     });
     this.hud.updateMinimap(
       race?.getMinimapCars() ?? [
