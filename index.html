@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#05030f" />
+    <meta name="description" content="Neon Velocity — a procedural cyberpunk arcade racer built with Three.js." />
+    <title>NEON // VELOCITY</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene"></canvas>
+
+      <div id="fx-speedlines" class="fx-speedlines" aria-hidden="true"></div>
+      <div id="fx-vignette" class="fx-vignette" aria-hidden="true"></div>
+      <div id="fx-scanlines" class="fx-scanlines" aria-hidden="true"></div>
+      <div id="fx-flash" class="fx-flash" aria-hidden="true"></div>
+
+      <!-- ============================ HUD ============================ -->
+      <div id="hud" class="hud is-hidden">
+        <div class="hud-brand"><span>NEON</span><i>//</i>VELOCITY</div>
+        <button id="btn-pause" class="pause-btn" type="button">暂停 [ESC]</button>
+
+        <div class="hud-top">
+          <section class="panel minimap-panel">
+            <header class="panel-head">
+              <span id="hud-track">SUZUKA FIGURE-8</span>
+              <em id="hud-mode-tag">计时赛 // TIME TRIAL</em>
+            </header>
+            <canvas id="minimap" width="232" height="156"></canvas>
+          </section>
+
+          <section class="race-info">
+            <div class="lap-line">
+              <span class="label">圈数 // LAP</span>
+              <b id="hud-lap">1</b>
+              <span class="muted">/</span>
+              <b id="hud-lap-total">3</b>
+            </div>
+            <div class="timer" id="hud-timer">00:00.000</div>
+            <div class="best-row"><span>最佳 // BEST</span><b id="hud-best">--:--.---</b></div>
+          </section>
+
+          <section class="panel side-panel" id="standings-panel">
+            <header class="panel-head"><span>排位 // STANDINGS</span><em id="hud-field-size">6</em></header>
+            <ol id="hud-standings" class="standings"></ol>
+          </section>
+        </div>
+
+        <div id="hud-center-msg" class="center-msg"></div>
+        <div id="hud-toast" class="toast"></div>
+        <div id="slipstream-fx" class="slipstream-fx" aria-hidden="true">
+          <i class="slip-line slip-left"></i>
+          <i class="slip-line slip-right"></i>
+          <span class="slip-label">尾流 +12% // SLIPSTREAM</span>
+        </div>
+        <div id="blind-left" class="blind-spot blind-left" aria-hidden="true">
+          <span>◀</span><em>左侧盲区 // LEFT</em>
+        </div>
+        <div id="blind-right" class="blind-spot blind-right" aria-hidden="true">
+          <em>右侧盲区 // RIGHT</em><span>▶</span>
+        </div>
+
+        <section class="speed-cluster">
+          <div class="speed-shell">
+            <div class="speed-value" id="hud-speed">0</div>
+            <div class="speed-meta">
+              <span>KM/H</span>
+              <i class="speed-chevron"></i>
+            </div>
+            <div class="speed-track"><div id="speed-fill" class="speed-fill"></div></div>
+          </div>
+          <div class="gear-tag" id="hud-gear">D</div>
+        </section>
+
+        <section class="nitro-cluster">
+          <div class="meter-head"><span>氮气 // NITRO</span><b id="hud-nitro-value">100</b></div>
+          <div class="nitro-track">
+            <div id="nitro-fill" class="nitro-fill"></div>
+            <div class="nitro-ticks"></div>
+          </div>
+          <div class="drift-row">
+            <span id="drift-label">漂移蓄力 // DRIFT CHARGE</span>
+            <div class="drift-track"><div id="drift-fill"></div></div>
+            <b id="drift-value">0%</b>
+          </div>
+        </section>
+
+        <div class="hud-actions">
+          <button id="btn-mute" class="ghost-btn" type="button">音效 // AUDIO ON</button>
+          <button id="btn-reset" class="ghost-btn" type="button">复位 // RESET [R]</button>
+        </div>
+
+        <div class="hud-hint" id="hud-hint">
+          WASD / 方向键 · SPACE 漂移 · SHIFT 氮气 · C 切换视角 · R 复位 · ESC 暂停
+        </div>
+      </div>
+
+      <!-- ======================= TOUCH CONTROLS ====================== -->
+      <div id="touch-controls" class="touch-controls is-hidden" aria-hidden="true">
+        <div class="touch-steer">
+          <button class="touch-btn steer-btn" data-control="left" type="button" aria-label="向左转向 / Steer left">◀</button>
+          <button class="touch-btn steer-btn" data-control="right" type="button" aria-label="向右转向 / Steer right">▶</button>
+        </div>
+        <div class="touch-actions">
+          <button class="touch-btn drift-btn" data-control="drift" type="button">漂移</button>
+          <button class="touch-btn nitro-btn" data-control="nitro" type="button">氮气</button>
+          <button class="touch-btn brake-btn" data-control="brake" type="button">刹车</button>
+        </div>
+      </div>
+
+      <!-- ========================== PAUSE =========================== -->
+      <div id="pause-screen" class="pause-screen is-hidden">
+        <div class="pause-backdrop"></div>
+        <div class="pause-card">
+          <div class="pause-kicker">SYSTEM HOLD // 系统挂起</div>
+          <h2 class="pause-title">已暂停 <span>// PAUSED</span></h2>
+          <div class="pause-actions">
+            <button id="btn-resume" class="primary-btn pause-resume" type="button">
+              <span class="btn-glow"></span>
+              <span class="btn-label">继续比赛 // RESUME</span>
+            </button>
+            <button id="btn-pause-restart" class="ghost-btn pause-option" type="button">重新开始 // RESTART</button>
+            <button id="btn-pause-menu" class="ghost-btn pause-option" type="button">返回主菜单 // MAIN MENU</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ========================== MENU ============================ -->
+      <div id="screen-menu" class="screen menu-screen">
+        <div class="menu-glow" aria-hidden="true"></div>
+        <div class="menu-shell">
+          <header class="menu-header">
+            <div class="menu-brand-block">
+              <div class="menu-kicker">ARCADE PROTOCOL // 2087</div>
+              <h1 class="logo menu-logo">NEON<i>//</i><span>VELOCITY</span></h1>
+              <p class="tagline">OUTRUN THE GRID. BURN THE NIGHT.</p>
+            </div>
+            <div class="menu-wallet">
+              <div class="wallet-block">
+                <span>积分 // CREDITS</span>
+                <b id="menu-coins">0</b>
+              </div>
+              <button id="btn-garage" class="ghost-btn" type="button">车库改装 // GARAGE</button>
+            </div>
+          </header>
+
+          <div class="menu-lobby">
+            <section class="lobby-panel lobby-setup">
+              <div class="lobby-title"><span>比赛设置 // RACE SETUP</span><em>01</em></div>
+              <div class="mode-switch" id="mode-switch">
+                <button class="mode-btn" type="button" data-mode="TIME_TRIAL">计时赛 // TIME TRIAL</button>
+                <button class="mode-btn" type="button" data-mode="AI_RACE">AI 排位赛 // AI RIVALS</button>
+              </div>
+              <button id="btn-ghost" class="ghost-toggle" type="button" aria-pressed="true">
+                <span class="ghost-toggle-dot"></span>
+                <span class="ghost-toggle-copy">
+                  <b>幽灵车领跑 // GHOST CAR</b>
+                  <em>最佳圈速全息回放 // BEST LAP</em>
+                </span>
+                <span id="ghost-toggle-state" class="ghost-toggle-state">开启 // ON</span>
+              </button>
+              <div class="lobby-label">赛道 // CIRCUIT</div>
+              <div id="track-list" class="track-list"></div>
+              <div class="lobby-record">
+                <span>赛道纪录 // TRACK RECORD</span>
+                <b id="menu-best-lap">--:--.---</b>
+              </div>
+              <div class="menu-actions">
+                <button id="btn-start" class="primary-btn" type="button">
+                  <span class="btn-glow"></span>
+                  <span class="btn-label">开始比赛 // START ENGINE</span>
+                  <span class="btn-sub" id="start-mode-label">TIME TRIAL · 3 LAPS</span>
+                </button>
+              </div>
+            </section>
+
+            <div class="lobby-center" aria-hidden="true">
+              <div class="preview-tag">实车预览 // MACHINE <span id="menu-preview-car">SUPRA-98</span></div>
+              <div class="preview-line"></div>
+            </div>
+
+            <section class="lobby-panel lobby-machine">
+              <div class="lobby-title"><span>车辆选择 // MACHINE SELECT</span><em>02</em></div>
+              <div id="car-list" class="car-list"></div>
+              <div id="car-stats" class="car-stats"></div>
+            </section>
+          </div>
+
+          <footer class="menu-footer menu-footer-bar">
+            <span>程序化 WEBGL 引擎 // PROCEDURAL ENGINE</span>
+            <span class="dot">◆</span>
+            <span>WASD / 方向键 · SPACE 漂移 · SHIFT 氮气</span>
+            <span class="dot">◆</span>
+            <span>60 FPS 目标</span>
+          </footer>
+        </div>
+
+        <div id="garage-modal" class="garage-modal is-hidden">
+          <div class="garage-backdrop"></div>
+          <div class="garage-card garage-panel">
+            <header class="garage-header">
+              <div>
+                <div class="lobby-label">车库改装 // GARAGE</div>
+                <h2 id="garage-car-name">SUPRA-98</h2>
+                <p id="garage-car-arch">全能型 // ALL-ROUNDER</p>
+              </div>
+              <div class="garage-wallet">
+                <span>积分 // CREDITS</span>
+                <b id="garage-coins">0</b>
+              </div>
+              <button id="garage-close" class="icon-close" type="button" aria-label="关闭车库 / Close garage">✕</button>
+            </header>
+            <div class="garage-body">
+              <div class="lobby-label">车型 // MACHINE</div>
+              <div id="garage-car-tabs" class="garage-car-tabs"></div>
+              <div id="garage-lock" class="garage-lock is-hidden">
+                <div>该赛车尚未解锁 // THIS MACHINE IS LOCKED</div>
+                <button id="garage-unlock" class="primary-btn compact" type="button">
+                  <span class="btn-label">解锁 // UNLOCK</span>
+                  <span class="btn-sub" id="garage-unlock-cost">500 CR</span>
+                </button>
+              </div>
+              <div id="garage-stats" class="garage-stats"></div>
+              <div class="garage-section">
+                <div class="lobby-label">涂装 // PAINT</div>
+                <div id="paint-swatches" class="paint-swatches"></div>
+              </div>
+              <div class="garage-section">
+                <div class="lobby-label">调校 // TUNING</div>
+                <div id="upgrade-list" class="upgrade-list"></div>
+              </div>
+            </div>
+            <footer class="garage-footer">
+              <p>升级与涂装会立即应用于当前车辆 // APPLIED IMMEDIATELY</p>
+              <button id="garage-done" class="ghost-btn wide" type="button">完成 // DONE</button>
+            </footer>
+          </div>
+          <div class="garage-live-label">
+            <span>实车预览 // LIVE PREVIEW</span>
+            <b id="garage-live-name">SUPRA-98</b>
+          </div>
+        </div>
+        <div id="menu-toast" class="menu-toast"></div>
+      </div>
+
+      <!-- ========================= RESULTS ========================== -->
+      <div id="screen-results" class="screen results-screen is-hidden">
+        <div class="results-card">
+          <div class="results-kicker" id="results-kicker">RACE COMPLETE</div>
+          <div class="results-place" id="results-place">P1</div>
+          <div class="results-sub" id="results-sub">SUZUKA FIGURE-8 · 3 LAPS</div>
+          <div class="results-grid">
+            <div class="result-stat"><span>总时间 // TOTAL TIME</span><b id="results-total">--:--.---</b></div>
+            <div class="result-stat"><span>最快圈 // BEST LAP</span><b id="results-best">--:--.---</b></div>
+            <div class="result-stat"><span>极速 // TOP SPEED</span><b id="results-top-speed">0 KM/H</b></div>
+            <div class="result-stat"><span>奖励 // REWARD</span><b id="results-coins">+0</b></div>
+          </div>
+          <div class="results-laps" id="results-laps"></div>
+          <div class="results-record is-hidden" id="results-record">新纪录 // NEW TRACK RECORD</div>
+          <div class="results-actions">
+            <button id="btn-restart" class="primary-btn compact" type="button"><span class="btn-label">重新开始 // RESTART</span></button>
+            <button id="btn-back-menu" class="ghost-btn wide" type="button">返回主菜单 // MAIN MENU</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="screen-loading" class="screen loading-screen is-hidden">
+        <div class="loading-inner">
+          <div class="loader-ring"></div>
+          <div class="loading-text">正在构建赛道 // BUILDING GRID…</div>
+        </div>
+      </div>
+
+      <div id="boot-error" class="boot-error is-hidden"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

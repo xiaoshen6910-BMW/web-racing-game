@@ -1,0 +1,1740 @@
+import * as THREE from 'three';
+import type { TrackConfig } from '../types/game';
+
+const UP = new THREE.Vector3(0, 1, 0);
+const DASH = new THREE.Color('#c6d9e8');
+
+/* ------------------------------------------------------------------ */
+/*  Track path: arc-length sampled centreline + right vectors          */
+/* ------------------------------------------------------------------ */
+
+export interface TrackFrame {
+  position: THREE.Vector3;
+  tangent: THREE.Vector3;
+  flatTangent: THREE.Vector3;
+  right: THREE.Vector3;
+  curvature: number;
+  progress: number;
+  /** Road cross-section bank in radians; positive raises the right edge. */
+  bank: number;
+}
+
+export interface TrackProjection {
+  progress: number;
+  distance: number;
+  lateral: number;
+  height: number;
+  bank: number;
+  index: number;
+  tangent: THREE.Vector3;
+  right: THREE.Vector3;
+  center: THREE.Vector3;
+}
+
+export interface BoostPad {
+  progress: number;
+  position: THREE.Vector3;
+  right: THREE.Vector3;
+  tangent: THREE.Vector3;
+  mesh: THREE.Mesh;
+}
+
+export class TrackPath {
+  readonly config: TrackConfig;
+  readonly curve: THREE.CatmullRomCurve3;
+  readonly frames: TrackFrame[] = [];
+  readonly count: number;
+  readonly length: number;
+  readonly stepLength: number;
+  readonly halfWidth: number;
+
+  constructor(config: TrackConfig) {
+    this.config = config;
+    this.halfWidth = config.roadWidth / 2;
+    const startIndex = config.startControlIndex ?? 0;
+    const ordered = [
+      ...config.controlPoints.slice(startIndex),
+      ...config.controlPoints.slice(0, startIndex),
+    ];
+    this.curve = new THREE.CatmullRomCurve3(
+      ordered.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      true,
+      'centripetal',
+      0.5,
+    );
+    this.curve.arcLengthDivisions = 2400;
+    this.length = this.curve.getLength();
+    this.count = Math.max(1200, Math.round(this.length * 1.4));
+    this.stepLength = this.length / this.count;
+
+    const raw: THREE.Vector3[] = [];
+    for (let i = 0; i < this.count; i++) {
+      raw.push(this.curve.getPointAt(i / this.count));
+    }
+
+    for (let i = 0; i < this.count; i++) {
+      const prev = raw[(i - 1 + this.count) % this.count]!;
+      const next = raw[(i + 1) % this.count]!;
+      const tangent = new THREE.Vector3().subVectors(next, prev);
+      if (tangent.lengthSq() < 1e-8) tangent.set(0, 0, 1);
+      tangent.normalize();
+      const flatTangent = new THREE.Vector3(tangent.x, 0, tangent.z);
+      if (flatTangent.lengthSq() < 1e-6) flatTangent.set(0, 0, 1);
+      flatTangent.normalize();
+      const right = new THREE.Vector3().crossVectors(UP, tangent).normalize();
+      this.frames.push({
+        position: raw[i]!,
+        tangent,
+        flatTangent,
+        right,
+        curvature: 0,
+        progress: i / this.count,
+        bank: 0,
+      });
+    }
+
+    // Signed curvature from the change of tangent over arc length.
+    for (let i = 0; i < this.count; i++) {
+      const ahead = this.frames[(i + 6) % this.count]!;
+      const behind = this.frames[(i - 6 + this.count) % this.count]!;
+      const cross = behind.tangent.x * ahead.tangent.z - behind.tangent.z * ahead.tangent.x;
+      const dot = THREE.MathUtils.clamp(behind.tangent.dot(ahead.tangent), -1, 1);
+      const angle = Math.atan2(cross, dot);
+      this.frames[i]!.curvature = angle / (this.stepLength * 12);
+    }
+
+    // Bank only the explicitly authored corner ranges. A smooth cosine falloff
+    // avoids a hard kink at the entry/exit of a banked section.
+    for (const corner of config.bankedCorners ?? []) {
+      const span = Math.max(0.001, corner.span) * this.count;
+      const centerIndex = this.wrapProgress(corner.progress) * this.count;
+      for (let i = 0; i < this.count; i++) {
+        let delta = Math.abs(i - centerIndex);
+        delta = Math.min(delta, this.count - delta);
+        if (delta >= span) continue;
+        const t = delta / span;
+        const falloff = 0.5 + 0.5 * Math.cos(t * Math.PI);
+        this.frames[i]!.bank += corner.angle * falloff;
+      }
+    }
+    for (const frame of this.frames) {
+      frame.bank = THREE.MathUtils.clamp(frame.bank, -0.34, 0.34);
+    }
+  }
+
+  /** Height of the banked road surface at a lateral offset. */
+  surfaceHeight(frame: TrackFrame, lateral: number): number {
+    return frame.position.y + lateral * Math.tan(frame.bank);
+  }
+
+  wrapProgress(progress: number): number {
+    return ((progress % 1) + 1) % 1;
+  }
+
+  frameAt(progress: number): TrackFrame {
+    const idx = Math.floor(this.wrapProgress(progress) * this.count) % this.count;
+    return this.frames[idx]!;
+  }
+
+  pointAt(progress: number): THREE.Vector3 {
+    return this.frameAt(progress).position;
+  }
+
+  distanceAt(progress: number): number {
+    return this.wrapProgress(progress) * this.length;
+  }
+
+  /**
+   * Fast nearest-point projection, using the previous sample as a hint.
+   * A supplied world Y disambiguates the two levels of a figure-8 crossing.
+   */
+  project(x: number, z: number, hintIndex = -1, y = Number.NaN): TrackProjection {
+    let best = -1;
+    let bestDistSq = Infinity;
+    const hasHeight = Number.isFinite(y);
+    const heightWeight = 5;
+
+    const consider = (index: number): void => {
+      const p = this.frames[index]!.position;
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const dy = hasHeight ? y - p.y : 0;
+      const d = dx * dx + dz * dz + dy * dy * heightWeight;
+      if (d < bestDistSq) {
+        bestDistSq = d;
+        best = index;
+      }
+    };
+
+    if (hintIndex >= 0) {
+      const radius = 110;
+      for (let k = -radius; k <= radius; k++) {
+        consider((hintIndex + k + this.count) % this.count);
+      }
+      if (bestDistSq > 60 * 60) {
+        for (let i = 0; i < this.count; i += 3) consider(i);
+      }
+    } else {
+      for (let i = 0; i < this.count; i += 3) consider(i);
+    }
+
+    for (let k = -3; k <= 3; k++) consider((best + k + this.count) % this.count);
+
+    const frame = this.frames[best]!;
+    const dx = x - frame.position.x;
+    const dz = z - frame.position.z;
+    const lateral = dx * frame.right.x + dz * frame.right.z;
+    const along = dx * frame.flatTangent.x + dz * frame.flatTangent.z;
+    const offset = THREE.MathUtils.clamp(along / this.stepLength, -1.5, 1.5);
+    const rawT = best + offset;
+    let t = rawT;
+    if (t < 0) t += this.count;
+    if (t >= this.count) t -= this.count;
+    const i0 = Math.floor(t) % this.count;
+    const i1 = (i0 + 1) % this.count;
+    const frac = t - Math.floor(t);
+    const height = THREE.MathUtils.lerp(
+      this.frames[i0]!.position.y,
+      this.frames[i1]!.position.y,
+      frac,
+    );
+    const bank = THREE.MathUtils.lerp(this.frames[i0]!.bank, this.frames[i1]!.bank, frac);
+    const progress = ((rawT / this.count) % 1 + 1) % 1;
+    const center = new THREE.Vector3()
+      .lerpVectors(this.frames[i0]!.position, this.frames[i1]!.position, frac);
+
+    return {
+      progress,
+      distance: progress * this.length,
+      lateral,
+      height,
+      bank,
+      index: best,
+      tangent: frame.tangent,
+      right: frame.right,
+      center,
+    };
+  }
+
+  /** Sampled outline in world XZ, used by the minimap and menu previews. */
+  getOutline(count = 160): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = [];
+    const step = Math.max(1, Math.floor(this.count / count));
+    for (let i = 0; i < this.count; i += step) {
+      const p = this.frames[i]!.position;
+      out.push({ x: p.x, z: p.z });
+    }
+    return out;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Procedural texture helpers (no external assets)                    */
+/* ------------------------------------------------------------------ */
+
+function createCanvas(size: number, height = size): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = height;
+  return canvas;
+}
+
+function makeTexture(
+  canvas: HTMLCanvasElement,
+  repeatX = 1,
+  repeatY = 1,
+  colorSpace = true,
+): THREE.CanvasTexture {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.anisotropy = 8;
+  if (colorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function makeAsphaltTexture(roadColor: string): THREE.CanvasTexture {
+  const canvas = createCanvas(256);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = roadColor;
+  ctx.fillRect(0, 0, 256, 256);
+  let seed = 92731;
+  const rand = (): number => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 5200; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const s = rand() * 1.8 + 0.4;
+    const light = rand() > 0.55;
+    ctx.fillStyle = light ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.18)';
+    ctx.fillRect(x, y, s, s);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.022)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 7; i++) {
+    const y = rand() * 256;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y + rand() * 8 - 4);
+    ctx.stroke();
+  }
+  return makeTexture(canvas);
+}
+
+function makeGridTexture(neonColor: string): THREE.CanvasTexture {
+  const canvas = createCanvas(512);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#04030c';
+  ctx.fillRect(0, 0, 512, 512);
+  const color = new THREE.Color(neonColor);
+  const rgb = `${Math.round(color.r * 255)}, ${Math.round(color.g * 255)}, ${Math.round(color.b * 255)}`;
+  ctx.strokeStyle = `rgba(${rgb}, 0.16)`;
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 512; i += 32) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(512, i);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = `rgba(${rgb}, 0.38)`;
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 256) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(512, i);
+    ctx.stroke();
+  }
+  return makeTexture(canvas);
+}
+
+function makeCheckerTexture(): THREE.CanvasTexture {
+  const canvas = createCanvas(128);
+  const ctx = canvas.getContext('2d')!;
+  const cell = 16;
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? '#f4f8ff' : '#0a0a12';
+      ctx.fillRect(x * cell, y * cell, cell, cell);
+    }
+  }
+  return makeTexture(canvas, 8, 2);
+}
+
+function makeWindowTexture(primary: boolean): THREE.CanvasTexture {
+  const canvas = createCanvas(128, 256);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#060812';
+  ctx.fillRect(0, 0, 128, 256);
+  ctx.strokeStyle = 'rgba(80, 120, 180, 0.18)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(3, 3, 122, 250);
+  let seed = primary ? 1337 : 48151;
+  const rand = (): number => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const colors = primary
+    ? ['#00f0ff', '#61f7ff', '#ff2a85']
+    : ['#ffb347', '#ff7a45', '#ffe08a'];
+  for (let y = 14; y < 244; y += 14) {
+    for (let x = 10; x < 118; x += 12) {
+      if (rand() > 0.42) {
+        const color = colors[Math.floor(rand() * colors.length)]!;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.35 + rand() * 0.55;
+        ctx.fillRect(x, y, 7, 5);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+  return makeTexture(canvas);
+}
+
+function makeBoostTexture(): THREE.CanvasTexture {
+  const canvas = createCanvas(256, 256);
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+  ctx.lineWidth = 18;
+  ctx.lineCap = 'round';
+  ctx.shadowColor = '#ffffff';
+  ctx.shadowBlur = 16;
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  for (let row = 0; row < 3; row++) {
+    const y = 60 + row * 62;
+    ctx.beginPath();
+    ctx.moveTo(52, y + 34);
+    ctx.lineTo(128, y - 6);
+    ctx.lineTo(204, y + 34);
+    ctx.stroke();
+  }
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(1, 'rgba(255,255,255,0.15)');
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.globalCompositeOperation = 'source-over';
+  return makeTexture(canvas);
+}
+
+function makeSignTexture(title: string, subtitle: string, neonColor: string): THREE.CanvasTexture {
+  const canvas = createCanvas(1024, 192);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#05030f';
+  ctx.fillRect(0, 0, 1024, 192);
+  ctx.strokeStyle = neonColor;
+  ctx.lineWidth = 6;
+  ctx.shadowColor = neonColor;
+  ctx.shadowBlur = 24;
+  ctx.strokeRect(10, 10, 1004, 172);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f2f9ff';
+  ctx.font = "700 76px 'Arial Black', Impact, sans-serif";
+  ctx.shadowBlur = 26;
+  ctx.fillText(title, 512, 82);
+  ctx.fillStyle = neonColor;
+  ctx.font = "600 32px ui-monospace, 'Courier New', monospace";
+  ctx.shadowBlur = 18;
+  ctx.fillText(subtitle, 512, 148);
+  return makeTexture(canvas);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Geometry builders                                                   */
+/* ------------------------------------------------------------------ */
+
+function buildRibbon(
+  path: TrackPath,
+  inner: number,
+  outer: number,
+  lift: number,
+  uvScale = 8,
+): THREE.BufferGeometry {
+  const { frames, count } = path;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= count; i++) {
+    const frame = frames[i % count]!;
+    const a = frame.position.clone().addScaledVector(frame.right, inner);
+    const b = frame.position.clone().addScaledVector(frame.right, outer);
+    a.y += lift + inner * Math.tan(frame.bank);
+    b.y += lift + outer * Math.tan(frame.bank);
+    positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    const v = (i * path.stepLength) / uvScale;
+    uvs.push(0, v, 1, v);
+    if (i < count) {
+      const base = i * 2;
+      indices.push(base, base + 3, base + 1, base, base + 2, base + 3);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function buildStripeRibbon(
+  path: TrackPath,
+  inner: number,
+  outer: number,
+  lift: number,
+  stripeLength: number,
+  colorA: THREE.Color,
+  colorB: THREE.Color,
+): THREE.BufferGeometry {
+  const { frames, count } = path;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  let vertex = 0;
+
+  for (let i = 0; i < count; i++) {
+    const f0 = frames[i]!;
+    const f1 = frames[(i + 1) % count]!;
+    const a0 = f0.position.clone().addScaledVector(f0.right, inner);
+    const b0 = f0.position.clone().addScaledVector(f0.right, outer);
+    const a1 = f1.position.clone().addScaledVector(f1.right, inner);
+    const b1 = f1.position.clone().addScaledVector(f1.right, outer);
+    a0.y += lift + inner * Math.tan(f0.bank);
+    b0.y += lift + outer * Math.tan(f0.bank);
+    a1.y += lift + inner * Math.tan(f1.bank);
+    b1.y += lift + outer * Math.tan(f1.bank);
+
+    const color = Math.floor((i * path.stepLength) / stripeLength) % 2 === 0 ? colorA : colorB;
+    positions.push(
+      a0.x, a0.y, a0.z,
+      b0.x, b0.y, b0.z,
+      b1.x, b1.y, b1.z,
+      a0.x, a0.y, a0.z,
+      b1.x, b1.y, b1.z,
+      a1.x, a1.y, a1.z,
+    );
+    for (let k = 0; k < 6; k++) colors.push(color.r, color.g, color.b);
+    indices.push(vertex, vertex + 2, vertex + 1, vertex + 3, vertex + 5, vertex + 4);
+    vertex += 6;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function buildWall(
+  path: TrackPath,
+  offset: number,
+  baseLift: number,
+  height: number,
+): THREE.BufferGeometry {
+  const { frames, count } = path;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= count; i++) {
+    const frame = frames[i % count]!;
+    const p = frame.position.clone().addScaledVector(frame.right, offset);
+    const surfaceY = p.y + offset * Math.tan(frame.bank);
+    positions.push(p.x, surfaceY + baseLift, p.z, p.x, surfaceY + baseLift + height, p.z);
+    const v = (i * path.stepLength) / 6;
+    uvs.push(v, 0, v, 1);
+    if (i < count) {
+      const base = i * 2;
+      indices.push(base, base + 3, base + 1, base, base + 2, base + 3);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function buildDashedCentreLine(path: TrackPath, lift: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const dashLength = 4.5;
+  const gap = 7.5;
+  let vertex = 0;
+
+  for (let distance = 0; distance < path.length - dashLength; distance += dashLength + gap) {
+    const progress = distance / path.length;
+    const frame = path.frameAt(progress);
+    const half = dashLength / 2;
+    const width = 0.15;
+    const center = frame.position.clone();
+    center.y += lift;
+    const front = center.clone().addScaledVector(frame.flatTangent, half);
+    const back = center.clone().addScaledVector(frame.flatTangent, -half);
+    const a = back.clone().addScaledVector(frame.right, -width);
+    const b = back.clone().addScaledVector(frame.right, width);
+    const c = front.clone().addScaledVector(frame.right, width);
+    const d = front.clone().addScaledVector(frame.right, -width);
+    positions.push(
+      a.x, a.y, a.z,
+      b.x, b.y, b.z,
+      c.x, c.y, c.z,
+      a.x, a.y, a.z,
+      c.x, c.y, c.z,
+      d.x, d.y, d.z,
+    );
+    indices.push(vertex, vertex + 2, vertex + 1, vertex + 3, vertex + 5, vertex + 4);
+    vertex += 6;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Track view (three.js representation)                               */
+/* ------------------------------------------------------------------ */
+
+const GROUND_Y = -8;
+
+export class TrackView {
+  readonly config: TrackConfig;
+  readonly path: TrackPath;
+  readonly group = new THREE.Group();
+  readonly boostPads: BoostPad[] = [];
+  readonly neonColor: THREE.Color;
+  readonly accentColor: THREE.Color;
+
+  private readonly materials: THREE.Material[] = [];
+  private readonly textures: THREE.Texture[] = [];
+  private readonly bridgeRuns: { start: number; count: number }[] = [];
+
+  constructor(config: TrackConfig) {
+    this.config = config;
+    this.path = new TrackPath(config);
+    this.neonColor = new THREE.Color(config.neonColor);
+    this.accentColor = new THREE.Color().setHSL((this.neonColor.getHSL({ h: 0, s: 0, l: 0 }).h + 0.55) % 1, 1, 0.58);
+    this.build();
+  }
+
+  private adoptMaterial<T extends THREE.Material>(material: T): T {
+    this.materials.push(material);
+    return material;
+  }
+
+  private adoptTexture<T extends THREE.Texture>(texture: T): T {
+    this.textures.push(texture);
+    return texture;
+  }
+
+  private build(): void {
+    const { config, path } = this;
+    const half = path.halfWidth;
+    const neon = this.neonColor;
+    const group = this.group;
+
+    /* Ground grid -------------------------------------------------- */
+    const gridTexture = this.adoptTexture(makeGridTexture(config.neonColor));
+    gridTexture.repeat.set(240, 240);
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(9000, 9000),
+      this.adoptMaterial(
+        new THREE.MeshBasicMaterial({ map: gridTexture, color: '#8a8fa8' }),
+      ),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = GROUND_Y;
+    ground.receiveShadow = false;
+    group.add(ground);
+
+    /* Sky + stars -------------------------------------------------- */
+    const skyMaterial = this.adoptMaterial(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          topColor: { value: new THREE.Color(config.skyColor) },
+          bottomColor: { value: new THREE.Color(config.fogColor) },
+          glowColor: { value: new THREE.Color(config.neonColor) },
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 topColor;
+          uniform vec3 bottomColor;
+          uniform vec3 glowColor;
+          varying vec3 vDir;
+          void main() {
+            float h = normalize(vDir).y;
+            float t = smoothstep(-0.08, 0.72, h);
+            vec3 col = mix(bottomColor, topColor, t);
+            float glow = pow(max(0.0, 1.0 - abs(h - 0.015) * 5.5), 4.0);
+            col += glowColor * glow * 0.28;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+        side: THREE.BackSide,
+        depthWrite: false,
+      }),
+    );
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(4200, 32, 20), skyMaterial);
+    group.add(sky);
+
+    const starPositions: number[] = [];
+    let starSeed = 7731;
+    const rand = (): number => {
+      starSeed = (starSeed * 1664525 + 1013904223) % 4294967296;
+      return starSeed / 4294967296;
+    };
+    for (let i = 0; i < 1400; i++) {
+      const theta = rand() * Math.PI * 2;
+      const phi = rand() * 0.46 + 0.02;
+      const radius = 3400;
+      starPositions.push(
+        Math.cos(theta) * Math.sin(phi) * radius,
+        Math.cos(phi) * radius * 0.6 + 250,
+        Math.sin(theta) * Math.sin(phi) * radius,
+      );
+    }
+    const starGeometry = new THREE.BufferGeometry();
+    starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+    const stars = new THREE.Points(
+      starGeometry,
+      this.adoptMaterial(
+        new THREE.PointsMaterial({
+          color: '#d9e8ff',
+          size: 2.4,
+          sizeAttenuation: false,
+          transparent: true,
+          opacity: 0.7,
+          depthWrite: false,
+        }),
+      ),
+    );
+    group.add(stars);
+
+    /* Road --------------------------------------------------------- */
+    const asphalt = this.adoptTexture(makeAsphaltTexture(config.roadColor));
+    const roadMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        map: asphalt,
+        color: '#ffffff',
+        roughness: 0.68,
+        metalness: 0.28,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const road = new THREE.Mesh(buildRibbon(path, -half, half, 0.02, 6), roadMaterial);
+    group.add(road);
+
+    /* Kerbs / run-off --------------------------------------------- */
+    const kerbA = new THREE.Color().copy(neon);
+    const kerbB = new THREE.Color('#0a0a12');
+    const kerbMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+    );
+    const kerbLeft = new THREE.Mesh(
+      buildStripeRibbon(path, -half - 1.35, -half, 0.03, 4.5, kerbA, kerbB),
+      kerbMaterial,
+    );
+    const kerbRight = new THREE.Mesh(
+      buildStripeRibbon(path, half, half + 1.35, 0.03, 4.5, kerbB, kerbA),
+      kerbMaterial,
+    );
+    group.add(kerbLeft, kerbRight);
+
+    /* Neon edge lines + bloom strips -------------------------------- */
+    const lineMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: config.neonColor, toneMapped: false }),
+    );
+    for (const side of [-1, 1]) {
+      const edge = new THREE.Mesh(
+        buildRibbon(path, side * (half - 0.55) - 0.09, side * (half - 0.55) + 0.09, 0.045),
+        lineMaterial,
+      );
+      group.add(edge);
+    }
+    const glowMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({
+        color: config.neonColor,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    for (const side of [-1, 1]) {
+      const glow = new THREE.Mesh(
+        buildRibbon(path, side * (half - 0.2) - 1.1, side * (half - 0.2) + 1.1, 0.05),
+        glowMaterial,
+      );
+      group.add(glow);
+    }
+
+    const dashMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: DASH, toneMapped: false }),
+    );
+    group.add(new THREE.Mesh(buildDashedCentreLine(path, 0.12), dashMaterial));
+
+    /* Guard rails -------------------------------------------------- */
+    const railWallMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({
+        color: config.neonColor,
+        transparent: true,
+        opacity: 0.12,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const railTopMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: config.neonColor, toneMapped: false }),
+    );
+    for (const side of [-1, 1]) {
+      const offset = side * (half + 1.45);
+      const wall = new THREE.Mesh(buildWall(path, offset, 0.08, 1.15), railWallMaterial);
+      group.add(wall);
+      const top = new THREE.Mesh(
+        buildRibbon(path, offset - 0.07, offset + 0.07, 1.23),
+        railTopMaterial,
+      );
+      group.add(top);
+    }
+
+    /* Rail posts --------------------------------------------------- */
+    const postGeometry = new THREE.BoxGeometry(0.09, 1.25, 0.09);
+    const postMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({
+        color: config.neonColor,
+        transparent: true,
+        opacity: 0.65,
+        toneMapped: false,
+      }),
+    );
+    const postSpacing = 10;
+    const postCount = Math.floor(path.length / postSpacing) * 2;
+    const posts = new THREE.InstancedMesh(postGeometry, postMaterial, postCount);
+    const dummy = new THREE.Object3D();
+    let postIndex = 0;
+    for (let d = 0; d < path.length - 4; d += postSpacing) {
+      const frame = path.frameAt(d / path.length);
+      for (const side of [-1, 1]) {
+        const offset = side * (half + 1.45);
+        const p = frame.position.clone().addScaledVector(frame.right, offset);
+        dummy.position.set(
+          p.x,
+          frame.position.y + offset * Math.tan(frame.bank) + 0.66,
+          p.z,
+        );
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        posts.setMatrixAt(postIndex++, dummy.matrix);
+      }
+    }
+    posts.count = postIndex;
+    posts.instanceMatrix.needsUpdate = true;
+    group.add(posts);
+
+    /* Support pillars + figure-8 overpass -------------------------- */
+    this.computeBridgeRuns();
+    this.buildSupportPillars();
+    this.buildBridgeStructures();
+
+    /* Start line, gate, boost pads --------------------------------- */
+    this.buildStartLine();
+    this.buildStartGate();
+    this.buildBoostPads();
+
+    /* City / forest / harbour, lights, poles ----------------------- */
+    this.buildCity();
+    this.buildSceneryDetails();
+    this.buildTunnels();
+    this.buildTrackLights();
+  }
+
+  /**
+   * Find elevated stretches of road that pass directly above another part of
+   * the circuit. Those stretches become proper bridge decks with fascia and
+   * under-deck cross beams; all other elevated road stays as a hillside.
+   */
+  private computeBridgeRuns(): void {
+    const { frames, count } = this.path;
+    const half = this.path.halfWidth;
+    const elevated = frames.map((frame) => frame.position.y > 2.5);
+    if (!elevated.some(Boolean)) return;
+
+    const overlap: number[] = [];
+    for (let i = 0; i < count; i += 4) {
+      if (!elevated[i]) continue;
+      const frame = frames[i]!;
+      for (let j = 0; j < count; j += 6) {
+        if (Math.abs(i - j) < 100) continue;
+        const other = frames[j]!;
+        if (frame.position.y - other.position.y < 4) continue;
+        const dx = frame.position.x - other.position.x;
+        const dz = frame.position.z - other.position.z;
+        if (dx * dx + dz * dz < (half + 6) ** 2) {
+          overlap.push(i);
+          break;
+        }
+      }
+    }
+    if (overlap.length === 0) return;
+
+    const visited = new Array<boolean>(count).fill(false);
+    for (const marked of overlap) {
+      if (visited[marked]) continue;
+      let start = marked;
+      let guard = 0;
+      while (elevated[(start - 1 + count) % count] && guard++ < count) {
+        start = (start - 1 + count) % count;
+      }
+      let length = 0;
+      while (elevated[(start + length) % count] && length < count) {
+        visited[(start + length) % count] = true;
+        length++;
+      }
+      if (length >= 8) this.bridgeRuns.push({ start, count: length });
+    }
+  }
+
+  /** Is a support column at this sample about to pierce a lower road? */
+  private isAboveLowerRoad(index: number): boolean {
+    const { frames, count } = this.path;
+    const frame = frames[index]!;
+    if (frame.position.y < 3) return false;
+    const half = this.path.halfWidth;
+    for (let j = 0; j < count; j += 5) {
+      if (Math.abs(j - index) < 50) continue;
+      const other = frames[j]!;
+      if (frame.position.y - other.position.y < 3.5) continue;
+      const dx = frame.position.x - other.position.x;
+      const dz = frame.position.z - other.position.z;
+      if (dx * dx + dz * dz < (half + 4) ** 2) return true;
+    }
+    return false;
+  }
+
+  private buildSupportPillars(): void {
+    const { path } = this;
+    const spacing = 22;
+    const count = Math.floor(path.length / spacing);
+    const pillarGeometry = new THREE.BoxGeometry(1, 1, 1);
+    const pillarMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({ color: '#080b14', roughness: 0.6, metalness: 0.6 }),
+    );
+    const stripMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: this.config.neonColor, toneMapped: false }),
+    );
+    const pillars = new THREE.InstancedMesh(pillarGeometry, pillarMaterial, count);
+    const strips = new THREE.InstancedMesh(pillarGeometry, stripMaterial, count);
+    const dummy = new THREE.Object3D();
+    let placed = 0;
+
+    for (let i = 0; i < count; i++) {
+      const progress = (i * spacing + 8) / path.length;
+      const frameIndex = Math.floor(progress * path.count) % path.count;
+      if (this.isAboveLowerRoad(frameIndex)) continue;
+      const frame = path.frameAt(progress);
+      const height = frame.position.y - GROUND_Y;
+      dummy.position.set(frame.position.x, GROUND_Y + height / 2, frame.position.z);
+      dummy.rotation.set(0, Math.atan2(frame.flatTangent.x, frame.flatTangent.z), 0);
+      dummy.scale.set(2.4, height, 2.4);
+      dummy.updateMatrix();
+      pillars.setMatrixAt(placed, dummy.matrix);
+
+      const strip = frame.position.clone().addScaledVector(frame.right, 1.2);
+      dummy.position.set(strip.x, GROUND_Y + height / 2, strip.z);
+      dummy.scale.set(0.1, height, 0.1);
+      dummy.updateMatrix();
+      strips.setMatrixAt(placed, dummy.matrix);
+      placed++;
+    }
+    pillars.count = placed;
+    strips.count = placed;
+    pillars.instanceMatrix.needsUpdate = true;
+    strips.instanceMatrix.needsUpdate = true;
+    this.group.add(pillars, strips);
+  }
+
+  private buildBridgeStructures(): void {
+    if (this.bridgeRuns.length === 0) return;
+    const { frames, count, halfWidth: half } = this.path;
+    const undersideMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#070a12',
+        roughness: 0.55,
+        metalness: 0.7,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const fasciaMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#0b101b',
+        emissive: new THREE.Color(this.config.neonColor),
+        emissiveIntensity: 0.16,
+        roughness: 0.42,
+        metalness: 0.8,
+      }),
+    );
+    const beamMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({ color: '#111722', roughness: 0.5, metalness: 0.75 }),
+    );
+    const columnMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 0.6, metalness: 0.65 }),
+    );
+    const up = new THREE.Vector3(0, 1, 0);
+
+    for (const run of this.bridgeRuns) {
+      const sample = (k: number): TrackFrame => frames[(run.start + k) % count]!;
+
+      // Under-deck surface.
+      const positions: number[] = [];
+      const indices: number[] = [];
+      for (let k = 0; k <= run.count; k++) {
+        const frame = sample(k);
+        const inner = -half + 0.2;
+        const outer = half - 0.2;
+        const a = frame.position.clone().addScaledVector(frame.right, inner);
+        const b = frame.position.clone().addScaledVector(frame.right, outer);
+        a.y = this.path.surfaceHeight(frame, inner) - 0.42;
+        b.y = this.path.surfaceHeight(frame, outer) - 0.42;
+        positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        if (k < run.count) {
+          const base = k * 2;
+          indices.push(base, base + 3, base + 1, base, base + 2, base + 3);
+        }
+      }
+      const underGeometry = new THREE.BufferGeometry();
+      underGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      underGeometry.setIndex(indices);
+      underGeometry.computeVertexNormals();
+      this.group.add(new THREE.Mesh(underGeometry, undersideMaterial));
+
+      // Deep side fascias + neon lip.
+      for (const side of [-1, 1]) {
+        const fasciaPositions: number[] = [];
+        const fasciaIndices: number[] = [];
+        const lipPositions: number[] = [];
+        const lipIndices: number[] = [];
+        for (let k = 0; k <= run.count; k++) {
+          const frame = sample(k);
+          const offset = side * (half + 0.28);
+          const p = frame.position.clone().addScaledVector(frame.right, offset);
+          const surface = this.path.surfaceHeight(frame, offset);
+          fasciaPositions.push(p.x, surface - 0.46, p.z, p.x, surface + 0.1, p.z);
+          lipPositions.push(p.x, surface + 0.1, p.z, p.x, surface + 0.18, p.z);
+          if (k < run.count) {
+            const base = k * 2;
+            fasciaIndices.push(base, base + 3, base + 1, base, base + 2, base + 3);
+            lipIndices.push(base, base + 3, base + 1, base, base + 2, base + 3);
+          }
+        }
+        const fasciaGeometry = new THREE.BufferGeometry();
+        fasciaGeometry.setAttribute('position', new THREE.Float32BufferAttribute(fasciaPositions, 3));
+        fasciaGeometry.setIndex(fasciaIndices);
+        fasciaGeometry.computeVertexNormals();
+        this.group.add(new THREE.Mesh(fasciaGeometry, fasciaMaterial));
+
+        const lipGeometry = new THREE.BufferGeometry();
+        lipGeometry.setAttribute('position', new THREE.Float32BufferAttribute(lipPositions, 3));
+        lipGeometry.setIndex(lipIndices);
+        lipGeometry.computeVertexNormals();
+        this.group.add(
+          new THREE.Mesh(
+            lipGeometry,
+            this.adoptMaterial(
+              new THREE.MeshBasicMaterial({ color: this.config.neonColor, toneMapped: false }),
+            ),
+          ),
+        );
+      }
+
+      // Under-deck cross beams.
+      const beamCount = Math.max(1, Math.floor(run.count / 7));
+      const beams = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        beamMaterial,
+        beamCount,
+      );
+      const dummy = new THREE.Object3D();
+      const basis = new THREE.Matrix4();
+      for (let b = 0; b < beamCount; b++) {
+        const frame = sample(Math.min(run.count - 1, b * 7 + 3));
+        basis.makeBasis(frame.right, up, frame.flatTangent);
+        dummy.position.copy(frame.position);
+        dummy.position.y -= 0.58;
+        dummy.quaternion.setFromRotationMatrix(basis);
+        dummy.scale.set(half * 2 + 3.2, 0.28, 0.52);
+        dummy.updateMatrix();
+        beams.setMatrixAt(b, dummy.matrix);
+      }
+      beams.instanceMatrix.needsUpdate = true;
+      this.group.add(beams);
+
+      // Slender side piers keep the deck visually grounded without piercing
+      // the lower carriageway at the crossover.
+      const pierIndices: number[] = [];
+      for (let k = 8; k < run.count - 4; k += 10) {
+        const index = (run.start + k) % count;
+        if (this.isAboveLowerRoad(index)) continue;
+        pierIndices.push(index);
+      }
+      if (pierIndices.length > 0) {
+        const piers = new THREE.InstancedMesh(
+          new THREE.BoxGeometry(1, 1, 1),
+          columnMaterial,
+          pierIndices.length * 2,
+        );
+        let placed = 0;
+        for (const index of pierIndices) {
+          const frame = frames[index]!;
+          for (const side of [-1, 1]) {
+            const offset = side * (half + 1.8);
+            const p = frame.position.clone().addScaledVector(frame.right, offset);
+            const top = this.path.surfaceHeight(frame, offset) - 0.5;
+            const height = Math.max(1, top - GROUND_Y);
+            dummy.position.set(p.x, GROUND_Y + height / 2, p.z);
+            dummy.rotation.set(0, Math.atan2(frame.flatTangent.x, frame.flatTangent.z), 0);
+            dummy.scale.set(0.42, height, 0.42);
+            dummy.updateMatrix();
+            piers.setMatrixAt(placed++, dummy.matrix);
+          }
+        }
+        piers.count = placed;
+        piers.instanceMatrix.needsUpdate = true;
+        this.group.add(piers);
+      }
+    }
+  }
+
+  private buildStartLine(): void {
+    const frame = this.path.frameAt(0);
+    const half = this.path.halfWidth;
+    const center = frame.position.clone();
+    center.y += 0.055;
+    const forward = frame.flatTangent;
+    const right = frame.right;
+    const length = 3;
+    const corners = [
+      center.clone().addScaledVector(forward, -length / 2).addScaledVector(right, -half),
+      center.clone().addScaledVector(forward, -length / 2).addScaledVector(right, half),
+      center.clone().addScaledVector(forward, length / 2).addScaledVector(right, half),
+      center.clone().addScaledVector(forward, length / 2).addScaledVector(right, -half),
+    ];
+    const positions: number[] = [];
+    const uvs = [0, 0, 1, 0, 1, 1, 0, 1];
+    for (const c of corners) positions.push(c.x, c.y, c.z);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex([0, 2, 1, 0, 3, 2]);
+    geometry.computeVertexNormals();
+
+    const texture = this.adoptTexture(makeCheckerTexture());
+    const material = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({
+        map: texture,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    const line = new THREE.Mesh(geometry, material);
+    line.renderOrder = 2;
+    this.group.add(line);
+  }
+
+  private buildStartGate(): void {
+    const frame = this.path.frameAt(0);
+    const half = this.path.halfWidth;
+    const gate = new THREE.Group();
+    gate.position.copy(frame.position);
+    const basis = new THREE.Matrix4().makeBasis(frame.right, UP, frame.flatTangent);
+    gate.quaternion.setFromRotationMatrix(basis);
+
+    const dark = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({ color: '#0b0e18', roughness: 0.45, metalness: 0.8 }),
+    );
+    const neon = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: this.config.neonColor, toneMapped: false }),
+    );
+    const accent = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: this.accentColor.getStyle(), toneMapped: false }),
+    );
+
+    const pillarWidth = 0.75;
+    for (const side of [-1, 1]) {
+      const x = side * (half + 2.4);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(pillarWidth, 8.4, pillarWidth), dark);
+      pillar.position.set(x, 4.2, 0);
+      gate.add(pillar);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 8.2, 0.12), neon);
+      strip.position.set(x - side * 0.42, 4.2, 0);
+      gate.add(strip);
+      const strip2 = strip.clone();
+      strip2.material = accent;
+      strip2.position.z = 0.42;
+      gate.add(strip2);
+    }
+
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 5.6, 0.65, 0.9), dark);
+    beam.position.set(0, 8.1, 0);
+    gate.add(beam);
+    const beamNeon = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 5.6, 0.08, 0.12), neon);
+    beamNeon.position.set(0, 7.76, 0.46);
+    gate.add(beamNeon);
+
+    const signTexture = this.adoptTexture(
+      makeSignTexture('NEON VELOCITY', this.config.name, this.config.neonColor),
+    );
+    const signMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({
+        map: signTexture,
+        toneMapped: false,
+        transparent: true,
+        // Single-sided faces are duplicated back-to-back so the text reads
+        // normally from both the start grid and the finish-line approach.
+        side: THREE.FrontSide,
+      }),
+    );
+    const signGeometry = new THREE.PlaneGeometry(half * 1.5, half * 0.28);
+    const signFront = new THREE.Mesh(signGeometry, signMaterial);
+    signFront.position.set(0, 6.9, 0.49);
+    gate.add(signFront);
+    const signBack = new THREE.Mesh(signGeometry, signMaterial);
+    signBack.position.set(0, 6.9, -0.49);
+    signBack.rotation.y = Math.PI;
+    gate.add(signBack);
+
+    this.group.add(gate);
+  }
+
+  private buildBoostPads(): void {
+    const texture = this.adoptTexture(makeBoostTexture());
+    const width = Math.min(this.config.roadWidth * 0.62, 13);
+    for (const progress of this.config.boostPadProgress) {
+      const frame = this.path.frameAt(progress);
+      const material = this.adoptMaterial(
+        new THREE.MeshBasicMaterial({
+          map: texture,
+          color: this.config.neonColor,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        }),
+      );
+      const geometry = new THREE.PlaneGeometry(width, 7);
+      geometry.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.copy(frame.position);
+      mesh.position.y += 0.09;
+      const basis = new THREE.Matrix4().makeBasis(frame.right, UP, frame.flatTangent);
+      mesh.quaternion.setFromRotationMatrix(basis);
+      mesh.renderOrder = 3;
+      this.group.add(mesh);
+      this.boostPads.push({
+        progress,
+        position: frame.position.clone(),
+        right: frame.right.clone(),
+        tangent: frame.flatTangent.clone(),
+        mesh,
+      });
+    }
+  }
+
+  private buildTunnels(): void {
+    const ranges = this.config.tunnelRanges;
+    if (!ranges || ranges.length === 0) return;
+    const { frames, count } = this.path;
+    const half = this.path.halfWidth;
+    const wallMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#080a10',
+        roughness: 0.78,
+        metalness: 0.35,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const ceilingMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#06080d',
+        roughness: 0.85,
+        metalness: 0.25,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const neonMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: this.config.neonColor, toneMapped: false }),
+    );
+    const lightMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: '#e8f9ff', toneMapped: false }),
+    );
+
+    for (const [startProgress, endProgress] of ranges) {
+      const start = Math.floor(startProgress * count);
+      const end = Math.floor(endProgress * count);
+      if (end - start < 15) continue;
+      const sample = (k: number): TrackFrame => frames[(start + k) % count]!;
+
+      const wallPositions: number[] = [];
+      const wallIndices: number[] = [];
+      const ceilingPositions: number[] = [];
+      const ceilingIndices: number[] = [];
+      const stripPositions: number[] = [];
+      const stripIndices: number[] = [];
+      for (let k = 0; k <= end - start; k++) {
+        const frame = sample(k);
+        const right = frame.right;
+        const wallBottom = frame.position.y + 0.05;
+        const wallTop = frame.position.y + 5.0;
+        for (const side of [-1, 1]) {
+          const p = frame.position.clone().addScaledVector(right, side * (half + 1.72));
+          wallPositions.push(p.x, wallBottom, p.z, p.x, wallTop, p.z);
+          stripPositions.push(
+            p.x - right.x * 0.02,
+            frame.position.y + 2.4,
+            p.z - right.z * 0.02,
+            p.x - right.x * 0.02,
+            frame.position.y + 2.52,
+            p.z - right.z * 0.02,
+          );
+        }
+
+        const left = frame.position.clone().addScaledVector(right, -(half + 1.72));
+        const rightEdge = frame.position.clone().addScaledVector(right, half + 1.72);
+        left.y = frame.position.y + 5.0;
+        rightEdge.y = frame.position.y + 5.0;
+        const ceilingBase = ceilingPositions.length / 3;
+        ceilingPositions.push(left.x, left.y, left.z, rightEdge.x, rightEdge.y, rightEdge.z);
+        if (k < end - start) {
+          ceilingIndices.push(
+            ceilingBase,
+            ceilingBase + 3,
+            ceilingBase + 1,
+            ceilingBase,
+            ceilingBase + 2,
+            ceilingBase + 3,
+          );
+        }
+      }
+
+      // Four vertices per cross-section (left bottom/top, right bottom/top).
+      // Connect each wall independently; otherwise the quads bridge across the
+      // carriageway and turn the tunnel into a solid occluder.
+      const span = end - start;
+      for (let k = 0; k < span; k++) {
+        const b = k * 4;
+        wallIndices.push(b, b + 5, b + 1, b, b + 4, b + 5);
+        wallIndices.push(b + 2, b + 7, b + 3, b + 2, b + 6, b + 7);
+        stripIndices.push(b, b + 5, b + 1, b, b + 4, b + 5);
+        stripIndices.push(b + 2, b + 7, b + 3, b + 2, b + 6, b + 7);
+      }
+
+      const wallGeometry = new THREE.BufferGeometry();
+      wallGeometry.setAttribute('position', new THREE.Float32BufferAttribute(wallPositions, 3));
+      wallGeometry.setIndex(wallIndices);
+      wallGeometry.computeVertexNormals();
+      this.group.add(new THREE.Mesh(wallGeometry, wallMaterial));
+
+      const ceilingGeometry = new THREE.BufferGeometry();
+      ceilingGeometry.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(ceilingPositions, 3),
+      );
+      ceilingGeometry.setIndex(ceilingIndices);
+      ceilingGeometry.computeVertexNormals();
+      this.group.add(new THREE.Mesh(ceilingGeometry, ceilingMaterial));
+
+      const stripGeometry = new THREE.BufferGeometry();
+      stripGeometry.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(stripPositions, 3),
+      );
+      stripGeometry.setIndex(stripIndices);
+      stripGeometry.computeVertexNormals();
+      this.group.add(new THREE.Mesh(stripGeometry, neonMaterial));
+
+      const lightCount = Math.max(1, Math.floor((end - start) / 12));
+      const lights = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        lightMaterial,
+        lightCount * 2,
+      );
+      const dummy = new THREE.Object3D();
+      let placed = 0;
+      for (let i = 0; i < lightCount; i++) {
+        const frame = sample(Math.min(end - start, i * 12 + 4));
+        for (const side of [-1, 1]) {
+          const p = frame.position.clone().addScaledVector(frame.right, side * (half - 2.2));
+          dummy.position.set(p.x, frame.position.y + 4.82, p.z);
+          dummy.rotation.set(0, Math.atan2(frame.flatTangent.x, frame.flatTangent.z), 0);
+          dummy.scale.set(1.6, 0.06, 0.32);
+          dummy.updateMatrix();
+          lights.setMatrixAt(placed++, dummy.matrix);
+        }
+      }
+      lights.count = placed;
+      lights.instanceMatrix.needsUpdate = true;
+      this.group.add(lights);
+    }
+  }
+
+  /** Forest / mountain / harbour dressing around the circuit. */
+  private buildSceneryDetails(): void {
+    const scenery = this.config.scenery ?? 'city';
+    const { frames, count } = this.path;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const coarse: THREE.Vector3[] = [];
+    for (let i = 0; i < count; i += 8) {
+      const p = frames[i]!.position;
+      coarse.push(p);
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.z);
+      maxZ = Math.max(maxZ, p.z);
+    }
+    minX -= 430;
+    maxX += 430;
+    minZ -= 430;
+    maxZ += 430;
+
+    let seed = 43891;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+
+    const distToTrack = (x: number, z: number): number => {
+      let nearest = Infinity;
+      for (const p of coarse) {
+        const dx = x - p.x;
+        const dz = z - p.z;
+        nearest = Math.min(nearest, dx * dx + dz * dz);
+      }
+      return Math.sqrt(nearest);
+    };
+
+    if (scenery === 'forest' || scenery === 'mountain') {
+      const maxTrees = scenery === 'forest' ? 300 : 170;
+      const trunkMaterial = this.adoptMaterial(
+        new THREE.MeshStandardMaterial({ color: '#2a2117', roughness: 0.9 }),
+      );
+      const foliageMaterial = this.adoptMaterial(
+        new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86, metalness: 0.02 }),
+      );
+      const trunks = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.24, 0.5, 1, 6),
+        trunkMaterial,
+        maxTrees,
+      );
+      const lower = new THREE.InstancedMesh(
+        new THREE.ConeGeometry(1, 1, 7),
+        foliageMaterial,
+        maxTrees,
+      );
+      const upper = new THREE.InstancedMesh(
+        new THREE.ConeGeometry(1, 1, 7),
+        foliageMaterial,
+        maxTrees,
+      );
+      const dummy = new THREE.Object3D();
+      const foliageColor = new THREE.Color();
+      let placed = 0;
+      for (let attempt = 0; attempt < maxTrees * 8 && placed < maxTrees; attempt++) {
+        const x = THREE.MathUtils.lerp(minX, maxX, rand());
+        const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
+        if (distToTrack(x, z) < 34) continue;
+        const height = 8 + rand() * 13;
+        const radius = 2.1 + rand() * 1.6;
+        dummy.position.set(x, GROUND_Y + height * 0.23, z);
+        dummy.rotation.set(0, rand() * Math.PI, 0);
+        dummy.scale.set(1, height * 0.46, 1);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(placed, dummy.matrix);
+
+        dummy.position.set(x, GROUND_Y + height * 0.48, z);
+        dummy.scale.set(radius, height * 0.46, radius);
+        dummy.updateMatrix();
+        lower.setMatrixAt(placed, dummy.matrix);
+
+        dummy.position.set(x, GROUND_Y + height * 0.76, z);
+        dummy.scale.set(radius * 0.68, height * 0.4, radius * 0.68);
+        dummy.updateMatrix();
+        upper.setMatrixAt(placed, dummy.matrix);
+
+        foliageColor.setHSL(0.3 + rand() * 0.045, 0.46 + rand() * 0.18, 0.16 + rand() * 0.09);
+        lower.setColorAt(placed, foliageColor);
+        upper.setColorAt(placed, foliageColor);
+        placed++;
+      }
+      trunks.count = placed;
+      lower.count = placed;
+      upper.count = placed;
+      trunks.instanceMatrix.needsUpdate = true;
+      lower.instanceMatrix.needsUpdate = true;
+      upper.instanceMatrix.needsUpdate = true;
+      if (lower.instanceColor) lower.instanceColor.needsUpdate = true;
+      if (upper.instanceColor) upper.instanceColor.needsUpdate = true;
+      this.group.add(trunks, lower, upper);
+    }
+
+    if (scenery === 'mountain') {
+      const rockMaterial = this.adoptMaterial(
+        new THREE.MeshStandardMaterial({ color: '#5b5148', roughness: 0.92, metalness: 0.08 }),
+      );
+      const rockCount = 32;
+      const rocks = new THREE.InstancedMesh(
+        new THREE.DodecahedronGeometry(1, 0),
+        rockMaterial,
+        rockCount,
+      );
+      const dummy = new THREE.Object3D();
+      let placed = 0;
+      for (let attempt = 0; attempt < rockCount * 10 && placed < rockCount; attempt++) {
+        const x = THREE.MathUtils.lerp(minX, maxX, rand());
+        const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
+        if (distToTrack(x, z) < 52) continue;
+        const scale = 5 + rand() * 17;
+        dummy.position.set(x, GROUND_Y + scale * 0.42, z);
+        dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.4);
+        dummy.scale.set(scale, scale * (0.55 + rand() * 0.5), scale * 0.8);
+        dummy.updateMatrix();
+        rocks.setMatrixAt(placed++, dummy.matrix);
+      }
+      rocks.count = placed;
+      rocks.instanceMatrix.needsUpdate = true;
+      this.group.add(rocks);
+    }
+
+    if (scenery === 'harbor') {
+      const water = new THREE.Mesh(
+        new THREE.PlaneGeometry(9000, 9000),
+        this.adoptMaterial(
+          new THREE.MeshStandardMaterial({
+            color: '#031827',
+            metalness: 0.82,
+            roughness: 0.22,
+            transparent: true,
+            opacity: 0.9,
+            side: THREE.DoubleSide,
+          }),
+        ),
+      );
+      water.rotation.x = -Math.PI / 2;
+      water.position.y = GROUND_Y + 0.5;
+      this.group.add(water);
+
+      const hullMaterial = this.adoptMaterial(
+        new THREE.MeshStandardMaterial({ color: '#d7e6f2', roughness: 0.35, metalness: 0.5 }),
+      );
+      const cabinMaterial = this.adoptMaterial(
+        new THREE.MeshStandardMaterial({ color: '#0d2233', roughness: 0.4, metalness: 0.6 }),
+      );
+      const hulls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), hullMaterial, 14);
+      const cabins = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), cabinMaterial, 14);
+      const dummy = new THREE.Object3D();
+      let placed = 0;
+      for (let attempt = 0; attempt < 120 && placed < 14; attempt++) {
+        const x = THREE.MathUtils.lerp(minX, maxX, rand());
+        const z = THREE.MathUtils.lerp(minZ, maxZ, rand());
+        if (distToTrack(x, z) < 55) continue;
+        const length = 7 + rand() * 10;
+        dummy.position.set(x, GROUND_Y + 1.15, z);
+        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+        dummy.scale.set(length, 1.4, 2.6 + rand() * 1.6);
+        dummy.updateMatrix();
+        hulls.setMatrixAt(placed, dummy.matrix);
+        dummy.position.y += 1.2;
+        dummy.scale.set(length * 0.42, 1.5, 1.7);
+        dummy.updateMatrix();
+        cabins.setMatrixAt(placed, dummy.matrix);
+        placed++;
+      }
+      hulls.count = placed;
+      cabins.count = placed;
+      hulls.instanceMatrix.needsUpdate = true;
+      cabins.instanceMatrix.needsUpdate = true;
+      this.group.add(hulls, cabins);
+    }
+  }
+
+  private buildCity(): void {
+    const { path } = this;
+    const coarse: THREE.Vector3[] = [];
+    for (let i = 0; i < path.count; i += 8) coarse.push(path.frames[i]!.position);
+    const bbox = new THREE.Box3();
+    for (const p of coarse) bbox.expandByPoint(p);
+    bbox.expandByScalar(420);
+
+    const textureA = this.adoptTexture(makeWindowTexture(true));
+    const textureB = this.adoptTexture(makeWindowTexture(false));
+    const geometry = new THREE.BoxGeometry(1, 1, 1);
+    const materialA = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        map: textureA,
+        emissiveMap: textureA,
+        emissive: '#ffffff',
+        emissiveIntensity: 0.85,
+        color: '#9aa6c8',
+        roughness: 0.6,
+        metalness: 0.4,
+      }),
+    );
+    const materialB = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        map: textureB,
+        emissiveMap: textureB,
+        emissive: '#ffffff',
+        emissiveIntensity: 0.75,
+        color: '#b8a9c8',
+        roughness: 0.65,
+        metalness: 0.35,
+      }),
+    );
+
+    const scenery = this.config.scenery ?? 'city';
+    const count =
+      scenery === 'forest' ? 22 : scenery === 'mountain' ? 18 : scenery === 'harbor' ? 70 : 110;
+    const meshA = new THREE.InstancedMesh(geometry, materialA, Math.ceil(count / 2));
+    const meshB = new THREE.InstancedMesh(geometry, materialB, Math.ceil(count / 2));
+    const dummy = new THREE.Object3D();
+    let indexA = 0;
+    let indexB = 0;
+    let seed = 88213;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+
+    let attempts = 0;
+    while (indexA + indexB < count && attempts < 4000) {
+      attempts++;
+      const x = THREE.MathUtils.lerp(bbox.min.x, bbox.max.x, rand());
+      const z = THREE.MathUtils.lerp(bbox.min.z, bbox.max.z, rand());
+      let nearest = Infinity;
+      for (const p of coarse) {
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const d = dx * dx + dz * dz;
+        if (d < nearest) nearest = d;
+      }
+      if (nearest < 62 * 62) continue;
+      const width = 14 + rand() * 26;
+      const depth = 14 + rand() * 26;
+      const height = 24 + Math.pow(rand(), 1.8) * 125;
+      dummy.position.set(x, GROUND_Y + height / 2, z);
+      dummy.rotation.set(0, rand() * Math.PI, 0);
+      dummy.scale.set(width, height, depth);
+      dummy.updateMatrix();
+      if ((indexA + indexB) % 2 === 0 && indexA < meshA.count) {
+        meshA.setMatrixAt(indexA++, dummy.matrix);
+      } else if (indexB < meshB.count) {
+        meshB.setMatrixAt(indexB++, dummy.matrix);
+      } else if (indexA < meshA.count) {
+        meshA.setMatrixAt(indexA++, dummy.matrix);
+      }
+    }
+    meshA.count = indexA;
+    meshB.count = indexB;
+    meshA.instanceMatrix.needsUpdate = true;
+    meshB.instanceMatrix.needsUpdate = true;
+    this.group.add(meshA, meshB);
+
+    // Rooftop beacons
+    const beaconGeometry = new THREE.BoxGeometry(1, 1, 1);
+    const beaconMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: this.config.neonColor, toneMapped: false }),
+    );
+    const beacons = new THREE.InstancedMesh(beaconGeometry, beaconMaterial, Math.max(1, indexA + indexB));
+    let bi = 0;
+    const m = new THREE.Matrix4();
+    for (const mesh of [meshA, meshB]) {
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, m);
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        const scale = new THREE.Vector3();
+        m.decompose(pos, quat, scale);
+        dummy.position.set(pos.x, pos.y + scale.y / 2 + 0.6, pos.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(scale.x * 0.55, 0.4, scale.z * 0.55);
+        dummy.updateMatrix();
+        beacons.setMatrixAt(bi++, dummy.matrix);
+      }
+    }
+    beacons.count = bi;
+    beacons.instanceMatrix.needsUpdate = true;
+    this.group.add(beacons);
+  }
+
+  private buildTrackLights(): void {
+    const { path } = this;
+    const spacing = 26;
+    const half = path.halfWidth;
+    const count = Math.floor(path.length / spacing) * 2;
+    const poleGeometry = new THREE.BoxGeometry(0.1, 3.6, 0.1);
+    const glowGeometry = new THREE.BoxGeometry(0.7, 0.16, 0.7);
+    const poleMaterial = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({ color: '#0c1020', roughness: 0.4, metalness: 0.8 }),
+    );
+    const glowMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: this.config.neonColor, toneMapped: false }),
+    );
+    const poles = new THREE.InstancedMesh(poleGeometry, poleMaterial, count);
+    const glows = new THREE.InstancedMesh(glowGeometry, glowMaterial, count);
+    const dummy = new THREE.Object3D();
+    let index = 0;
+    for (let d = 0; d < path.length - 5; d += spacing) {
+      const frame = path.frameAt(d / path.length);
+      for (const side of [-1, 1]) {
+        const p = frame.position.clone().addScaledVector(frame.right, side * (half + 2.7));
+        dummy.position.set(p.x, p.y + 1.8, p.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        poles.setMatrixAt(index, dummy.matrix);
+        dummy.position.y = p.y + 3.62;
+        dummy.updateMatrix();
+        glows.setMatrixAt(index, dummy.matrix);
+        index++;
+      }
+    }
+    poles.count = index;
+    glows.count = index;
+    poles.instanceMatrix.needsUpdate = true;
+    glows.instanceMatrix.needsUpdate = true;
+    this.group.add(poles, glows);
+  }
+
+  /** Gentle pulse animation for boost pads. */
+  update(time: number): void {
+    for (let i = 0; i < this.boostPads.length; i++) {
+      const pad = this.boostPads[i]!;
+      const material = pad.mesh.material as THREE.MeshBasicMaterial;
+      material.opacity = 0.62 + Math.sin(time * 4.2 + i * 1.7) * 0.28;
+    }
+  }
+
+  /** World-space minimap outline plus bounds. */
+  getMinimapData(): { points: { x: number; z: number }[]; minX: number; maxX: number; minZ: number; maxZ: number } {
+    const points = this.path.getOutline(220);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const p of points) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.z);
+      maxZ = Math.max(maxZ, p.z);
+    }
+    return { points, minX, maxX, minZ, maxZ };
+  }
+
+  dispose(): void {
+    this.group.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
+        object.geometry.dispose();
+      }
+    });
+    for (const material of this.materials) material.dispose();
+    for (const texture of this.textures) texture.dispose();
+    this.group.clear();
+  }
+}
