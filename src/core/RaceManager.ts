@@ -103,6 +103,7 @@ export interface RaceManagerOptions {
   ghostEnabled?: boolean;
   surfaceGrip?: number;
   headlights?: boolean;
+  nightMode?: boolean;
   challengeGhost?: BestLapRecord | null;
 }
 
@@ -135,6 +136,7 @@ export class RaceManager {
   private readonly totalLaps: number;
   private readonly minLapMs: number;
   private readonly headlights: boolean;
+  private readonly nightMode: boolean;
 
   private readonly runners: Runner[] = [];
   private readonly bots: Runner[] = [];
@@ -187,6 +189,7 @@ export class RaceManager {
     this.ghostEnabled = options.ghostEnabled ?? true;
     this.challengeGhost = options.challengeGhost ?? null;
     this.headlights = options.headlights ?? false;
+    this.nightMode = options.nightMode ?? false;
     this.totalLaps = options.trackView.config.laps;
     // Sanity guard: no car can average 432 km/h (120 m/s) around a lap.
     this.minLapMs = (this.trackPath.length / 120) * 1000;
@@ -255,6 +258,7 @@ export class RaceManager {
         detail: 'simple',
         policeLights: police,
         headlights: this.headlights,
+        nightMode: this.nightMode,
       });
       const physics = new VehiclePhysics(this.trackPath, botDriver.config);
       this.scene.add(mesh.group, mesh.effectsRoot);

@@ -26,11 +26,82 @@ export interface CarMeshOptions {
   flameColor?: FlameColor;
   policeLights?: boolean;
   headlights?: boolean;
+  nightMode?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
 /*  Shared procedural helpers                                          */
 /* ------------------------------------------------------------------ */
+
+function makeHeadlightBeamTexture(): THREE.CanvasTexture {
+  const width = 128;
+  const height = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  const image = ctx.createImageData(width, height);
+  const data = image.data;
+  for (let y = 0; y < height; y++) {
+    // v=1 at the texture bottom (near the lamp), v=0 at the far end.
+    const along = 1 - y / (height - 1);
+    for (let x = 0; x < width; x++) {
+      const u = (x / (width - 1)) * 2 - 1;
+      const edge = Math.max(0, 1 - Math.abs(u));
+      const spread = 0.2 + (1 - along) * 0.8;
+      const softEdge = Math.pow(Math.max(0, 1 - Math.abs(u) / spread), 1.25);
+      // Bright core at the lamp, feathering to fully transparent at the tip.
+      const alpha = Math.pow(along, 0.72) * softEdge * (0.62 + edge * 0.38);
+      const index = (y * width + x) * 4;
+      const mix = Math.pow(along, 0.7);
+      data[index] = Math.round(120 + mix * 135);
+      data[index + 1] = Math.round(196 + mix * 59);
+      data[index + 2] = 255;
+      data[index + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
+}
+
+function makeGroundLightTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const image = ctx.createImageData(size, size);
+  const data = image.data;
+  for (let y = 0; y < size; y++) {
+    const v = 1 - y / (size - 1);
+    for (let x = 0; x < size; x++) {
+      const u = (x / (size - 1)) * 2 - 1;
+      const spread = 0.16 + (1 - v) * 0.78;
+      const beam = Math.pow(Math.max(0, 1 - Math.abs(u) / spread), 0.7);
+      // Keep enough energy through the middle of the cone so the far half of
+      // the pool stays readable past the car in the chase camera.
+      const fade = Math.pow(v, 0.38);
+      const alpha = beam * fade;
+      const index = (y * size + x) * 4;
+      data[index] = 168;
+      data[index + 1] = 232;
+      data[index + 2] = 255;
+      data[index + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
 
 function makeGlowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -678,11 +749,17 @@ export class CarMesh {
   private readonly underglowColor: string;
   private readonly policeLights: boolean;
   private readonly headlights: boolean;
+  private nightMode: boolean;
   private policeRedMaterial: THREE.MeshBasicMaterial | null = null;
   private policeBlueMaterial: THREE.MeshBasicMaterial | null = null;
   private headlightGroup: THREE.Group | null = null;
+  private groundLight: THREE.Mesh | null = null;
   private underglowPlate: THREE.Mesh | null = null;
   private underglowBoost = 1;
+  private tailMaterial: THREE.MeshBasicMaterial | null = null;
+  private tailCoreMaterial: THREE.MeshBasicMaterial | null = null;
+  private tailGlowMaterial: THREE.MeshBasicMaterial | null = null;
+  private tailGlowMesh: THREE.Mesh | null = null;
 
   private bodyMaterial!: THREE.MeshPhysicalMaterial;
   private accentMaterial!: THREE.MeshBasicMaterial;
@@ -722,6 +799,7 @@ export class CarMesh {
       options.underglowColor ?? options.accentColor ?? config.accentColor;
     this.policeLights = options.policeLights ?? false;
     this.headlights = options.headlights ?? false;
+    this.nightMode = options.nightMode ?? false;
     this.group.rotation.order = 'YXZ';
     this.group.add(this.bodyGroup);
     this.build(
@@ -832,9 +910,11 @@ export class CarMesh {
     const tailMat = this.material(
       new THREE.MeshBasicMaterial({ color: '#ff1e56', toneMapped: false }),
     );
+    this.tailMaterial = tailMat;
     const tailCoreMat = this.material(
       new THREE.MeshBasicMaterial({ color: '#ffe6ef', toneMapped: false }),
     );
+    this.tailCoreMaterial = tailCoreMat;
     const rimMat = this.material(
       new THREE.MeshPhysicalMaterial({
         color: '#d8e6f5',
@@ -1059,9 +1139,11 @@ export class CarMesh {
         side: THREE.DoubleSide,
       }),
     );
+    this.tailGlowMaterial = tailGlowMat;
     const tailGlow = new THREE.Mesh(this.track(new THREE.PlaneGeometry(2.6, 0.55)), tailGlowMat);
     tailGlow.position.set(0, 0.72, tail - 0.1);
     tailGlow.rotation.y = Math.PI;
+    this.tailGlowMesh = tailGlow;
     this.bodyGroup.add(tailGlow);
 
     // ---- Exhausts ------------------------------------------------
@@ -1145,26 +1227,96 @@ export class CarMesh {
 
   private buildHeadlightBeams(front: number): void {
     const group = new THREE.Group();
+    const beamTexture = makeHeadlightBeamTexture();
+    const groundTexture = makeGroundLightTexture();
+    this.textures.push(beamTexture, groundTexture);
     const beamMaterial = this.material(
       new THREE.MeshBasicMaterial({
-        color: '#d7f6ff',
+        map: beamTexture,
+        color: '#eefaff',
         transparent: true,
-        opacity: 0.105,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
         toneMapped: false,
       }),
     );
+    const groundMaterial = this.material(
+      new THREE.MeshBasicMaterial({
+        map: groundTexture,
+        color: '#d8f5ff',
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      }),
+    );
+
+    // Head lamps sit at y≈0.57; the shafts fall ≈6.2° to the road over 4.9 m.
+    const mountY = 0.565;
+    const length = 4.9;
+    const endY = 0.035;
+    const drop = mountY - endY;
+
+    const makeBeamPlane = (
+      nearHalfX: number,
+      farHalfX: number,
+      nearHalfY: number,
+      farHalfY: number,
+      vertical: boolean,
+    ): THREE.BufferGeometry => {
+      const nx = vertical ? 0 : nearHalfX;
+      const fx = vertical ? 0 : farHalfX;
+      const positions = [
+        -nx, -nearHalfY, 0,
+        nx, nearHalfY, 0,
+        -fx, -drop - farHalfY, length,
+        fx, -drop + farHalfY, length,
+      ];
+      const uvs = [0, 1, 1, 1, 0, 0, 1, 0];
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.setIndex([0, 2, 1, 1, 2, 3]);
+      geometry.computeVertexNormals();
+      return this.track(geometry);
+    };
+
+    const horizontalGeometry = makeBeamPlane(0.04, 0.5, 0, 0, false);
+    const verticalGeometry = makeBeamPlane(0, 0, 0.02, 0.16, true);
     for (const side of [-1, 1]) {
-      const beam = new THREE.Mesh(
-        this.track(new THREE.ConeGeometry(0.34, 5.4, 10, 1, true)),
-        beamMaterial,
-      );
-      beam.rotation.x = -Math.PI / 2;
-      beam.position.set(side * 0.55, 0.58, front + 2.55);
-      group.add(beam);
+      const mount = new THREE.Group();
+      mount.position.set(side * 0.55, mountY, front - 0.06);
+      const horizontal = new THREE.Mesh(horizontalGeometry, beamMaterial);
+      horizontal.renderOrder = 3;
+      horizontal.frustumCulled = false;
+      mount.add(horizontal);
+      // A single gently outboard blade gives the shaft volume from the front
+      // and rear without the crossed "X" of two mirrored planes.
+      const blade = new THREE.Mesh(verticalGeometry, beamMaterial);
+      blade.rotation.y = side * 0.14;
+      blade.renderOrder = 3;
+      blade.frustumCulled = false;
+      mount.add(blade);
+      group.add(mount);
     }
+
+    // Soft fan of light on the asphalt, ~2 m to 18 m ahead of the nose.
+    const poolGeometry = new THREE.PlaneGeometry(7.2, 16);
+    poolGeometry.rotateX(-Math.PI / 2);
+    const pool = new THREE.Mesh(this.track(poolGeometry), groundMaterial);
+    pool.position.set(0, 0.04, front + 8.15);
+    pool.renderOrder = 2;
+    pool.frustumCulled = false;
+    this.groundLight = pool;
+    group.add(pool);
+
     group.visible = false;
     this.headlightGroup = group;
     this.bodyGroup.add(group);
@@ -1172,11 +1324,16 @@ export class CarMesh {
 
   setHeadlights(active: boolean): void {
     if (this.headlightGroup) this.headlightGroup.visible = active && !this.ghost;
+    if (this.groundLight) this.groundLight.visible = active && !this.ghost;
   }
 
   setUnderglowBoost(boost: number): void {
     this.underglowBoost = THREE.MathUtils.clamp(boost, 0.4, 2);
     this.underglowPlate?.scale.setScalar(1 + (this.underglowBoost - 1) * 0.28);
+  }
+
+  setNightMode(active: boolean): void {
+    this.nightMode = active;
   }
 
   private buildPoliceLightbar(roofY: number, carbon: THREE.Material): void {
@@ -1875,6 +2032,20 @@ export class CarMesh {
   update(dt: number, state: CarVisualState): void {
     const speed = state.speed;
     this.effectTime += dt;
+    const braking = state.drifting || (state.throttle ?? 0) < -0.05;
+    const brakeGlow = this.nightMode && braking;
+    if (this.tailMaterial) {
+      this.tailMaterial.color.set(brakeGlow ? '#ff5b78' : '#ff1e56');
+    }
+    if (this.tailCoreMaterial) {
+      this.tailCoreMaterial.color.set(brakeGlow ? '#ffffff' : '#ffe6ef');
+    }
+    if (this.tailGlowMaterial) {
+      this.tailGlowMaterial.opacity = brakeGlow ? 0.9 : 0.42;
+    }
+    if (this.tailGlowMesh) {
+      this.tailGlowMesh.scale.set(brakeGlow ? 1.35 : 1, brakeGlow ? 1.25 : 1, 1);
+    }
     if (this.policeRedMaterial && this.policeBlueMaterial) {
       const phase = Math.sin(this.effectTime * 15) > 0;
       this.policeRedMaterial.color.set(phase ? '#ff2038' : '#26020a');

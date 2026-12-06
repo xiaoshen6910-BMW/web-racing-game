@@ -1092,15 +1092,20 @@ class GameApp {
       wheelStyle: visual.wheelStyle,
       flameColor: visual.flameColor,
       headlights: this.weather === 'MIDNIGHT_NEON',
+      nightMode:
+        this.weather === 'MIDNIGHT_NEON' || this.weather === 'HEAVY_RAIN',
     };
   }
 
   private applyCarWeather(): void {
     const midnight = this.weather === 'MIDNIGHT_NEON';
+    const night = midnight || this.weather === 'HEAVY_RAIN';
     this.carMesh?.setHeadlights(midnight);
     this.carMesh?.setUnderglowBoost(midnight ? 1.7 : 1);
+    this.carMesh?.setNightMode(night);
     this.garagePreviewMesh?.setHeadlights(midnight);
     this.garagePreviewMesh?.setUnderglowBoost(midnight ? 1.7 : 1);
+    this.garagePreviewMesh?.setNightMode(night);
   }
 
   private updateLightning(dt: number): void {
@@ -1650,6 +1655,7 @@ class GameApp {
       ghostEnabled: this.ghostEnabled,
       surfaceGrip: this.weatherGrip,
       headlights: this.weather === 'MIDNIGHT_NEON',
+      nightMode: this.weather === 'MIDNIGHT_NEON' || this.weather === 'HEAVY_RAIN',
       challengeGhost:
         this.selectedMode === 'TIME_TRIAL'
           ? this.save.getGhostChallenge(this.selectedTrackId)
