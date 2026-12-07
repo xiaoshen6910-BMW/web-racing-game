@@ -166,6 +166,10 @@ export class RaceManager {
   private nearMisses = 0;
   private nitroUsed = false;
   private nearMissCooldown = 0;
+  private chipLaunchBoost = false;
+  private chipShield = false;
+  private chipDoubleCoins = false;
+  private shieldCharges = 0;
   private awareness: PlayerAwareness = {
     slipstream: false,
     blindLeft: false,
@@ -190,7 +194,7 @@ export class RaceManager {
     this.challengeGhost = options.challengeGhost ?? null;
     this.headlights = options.headlights ?? false;
     this.nightMode = options.nightMode ?? false;
-    this.totalLaps = options.trackView.config.laps;
+    this.totalLaps = this.mode === 'HOT_PURSUIT' ? 3 : options.trackView.config.laps;
     // Sanity guard: no car can average 432 km/h (120 m/s) around a lap.
     this.minLapMs = (this.trackPath.length / 120) * 1000;
 
@@ -292,6 +296,12 @@ export class RaceManager {
 
   private botGrid: { progress: number; lateral: number }[] = [];
 
+  setChips(chips: { launchBoost: boolean; shield: boolean; doubleCoins: boolean }): void {
+    this.chipLaunchBoost = chips.launchBoost;
+    this.chipShield = chips.shield;
+    this.chipDoubleCoins = chips.doubleCoins;
+  }
+
   start(): void {
     if (this.disposed) return;
     this.phase = 'COUNTDOWN';
@@ -318,6 +328,7 @@ export class RaceManager {
     this.pursuitCheckpoints = 0;
     this.caught = false;
     this.playerDamageCooldown = 0;
+    this.shieldCharges = this.chipShield ? 1 : 0;
     this.driftSeconds = 0;
     this.nearMisses = 0;
     this.nitroUsed = false;
@@ -385,6 +396,11 @@ export class RaceManager {
     }
     this.audio.playCountdown(true);
     this.hud.showMessage('GO!', 900);
+    if (this.chipLaunchBoost) {
+      this.player.physics.applyBoost(1.25, 1.35);
+      this.player.physics.addNitro(22);
+      this.hud.showToast('弹射起步 // LAUNCH BOOST', 1200);
+    }
     this.hud.setStandings(this.getStandings());
     this.onPhaseChange?.('RACING');
   }
@@ -497,6 +513,13 @@ export class RaceManager {
   private updateElimination(dt: number): void {
     const active = this.runners.filter((runner) => !runner.finished && !runner.eliminated);
     if (active.length === 0) return;
+    // The last surviving driver wins immediately, even if the timer has not
+    // expired and the player has not reached the finish line.
+    if (active.length === 1 && active[0]!.isPlayer) {
+      this.eliminationWarning = false;
+      this.finishRace();
+      return;
+    }
     let last = active[0]!;
     for (const runner of active) {
       const total = runner.lap + runner.physics.splineProgress;
@@ -562,16 +585,20 @@ export class RaceManager {
     this.pursuitCheckpoints++;
     const before = this.playerHealth;
     this.playerHealth = Math.min(100, this.playerHealth + 16);
-    if (this.playerHealth > before) {
-      this.hud.showToast(
-        `检查点修复 // CHECKPOINT +${Math.round(this.playerHealth - before)} HP`,
-        1200,
-      );
-    }
+    const healed = Math.round(this.playerHealth - before);
+    this.hud.showToast(
+      `通缉检查点 ${this.pursuitCheckpoints}/3 // CHECKPOINT${healed > 0 ? ` +${healed} HP` : ''}`,
+      1500,
+    );
   }
 
   private damagePlayer(amount: number): void {
     if (this.mode !== 'HOT_PURSUIT' || this.player.finished || this.caught) return;
+    if (amount > 0 && this.shieldCharges > 0) {
+      this.shieldCharges--;
+      this.hud.showToast('防撞护盾吸收 // SHIELD ABSORB', 1200);
+      return;
+    }
     if (amount > 0) this.playerHealth = Math.max(0, this.playerHealth - amount);
     if (this.playerHealth <= 0) {
       this.caught = true;
@@ -591,7 +618,12 @@ export class RaceManager {
       this.driftComboProgress = 0;
       this.driftGrace = 0;
     } else if (this.mode === 'HOT_PURSUIT') {
-      this.damagePlayer(3 + intensity * 8);
+      if (this.playerDamageCooldown > 0) return;
+      const speedKmh = this.player.physics.speedKmh;
+      const headOn = speedKmh >= 80 && intensity >= 0.5;
+      const damage = headOn ? 7 + intensity * 14 : 2;
+      this.playerDamageCooldown = 0.8;
+      this.damagePlayer(damage);
     }
   }
 
@@ -844,7 +876,7 @@ export class RaceManager {
           (a.isPlayer || b.isPlayer) &&
           this.playerDamageCooldown <= 0
         ) {
-          this.playerDamageCooldown = 0.7;
+          this.playerDamageCooldown = 0.8;
           this.damagePlayer(6 + intensity * 18);
           if (this.phase !== 'RACING') return;
         }
@@ -897,9 +929,6 @@ export class RaceManager {
     for (let i = 0; i < SECTORS.length; i++) {
       if (runner.nextSector === i && crossedForward(prev, cur, SECTORS[i]!)) {
         runner.nextSector = i + 1;
-        if (runner.isPlayer && this.mode === 'HOT_PURSUIT') {
-          this.repairAtCheckpoint();
-        }
       }
     }
 
@@ -946,6 +975,23 @@ export class RaceManager {
         this.hudBestLapMs = this.sessionBestLapMs;
         this.hud.setBestLap(this.hudBestLapMs);
       }
+    }
+
+    if (runner.isPlayer && this.mode === 'HOT_PURSUIT') {
+      this.repairAtCheckpoint();
+      if (this.pursuitCheckpoints >= 3) {
+        runner.finished = true;
+        runner.finishTime = this.elapsed;
+        this.finishRace();
+        return;
+      }
+      runner.lap++;
+      this.hud.showMessage(
+        `逃脱检查点 ${this.pursuitCheckpoints}/3 // CHECKPOINT`,
+        1100,
+        'small',
+      );
+      return;
     }
 
     if (runner.lap >= this.totalLaps) {
@@ -1020,6 +1066,7 @@ export class RaceManager {
       coins = (placeRewards[Math.min(position - 1, placeRewards.length - 1)] ?? 100) + 25 * this.totalLaps;
     }
 
+    if (this.chipDoubleCoins) coins *= 2;
     this.save.addCoins(coins);
     this.hud.setStandings(standings);
     this.hud.setBestLap(this.hudBestLapMs);

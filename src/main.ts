@@ -3,10 +3,12 @@ import * as THREE from 'three';
 import type {
   CarConfig,
   ChampionshipState,
+  CosmeticId,
   FlameColor,
   GameMode,
   GameState,
   RaceResult,
+  TrackCategory,
   TrackConfig,
   UpgradeKeyLike,
   WeatherType,
@@ -15,13 +17,21 @@ import type {
 import {
   ARCHETYPE_LABEL,
   CARS,
+  COSMETIC_ITEMS,
+  CYBER_UPGRADE_START,
   MAX_UPGRADE_LEVEL,
   PAINT_PRESETS,
-  UPGRADE_PRICES,
+  getUpgradePrice,
   getCarById,
   resolveCarStats,
 } from './config/cars';
-import { TRACKS, getTrackById, trackDisplayName } from './config/tracks';
+import {
+  TRACKS,
+  TRACK_CATEGORY_LABELS,
+  TRACK_CATEGORY_ORDER,
+  getTrackById,
+  trackDisplayName,
+} from './config/tracks';
 import { TrackPath, TrackView } from './core/TrackBuilder';
 import { CarMesh } from './core/CarMesh';
 import type { CarMeshOptions } from './core/CarMesh';
@@ -41,6 +51,19 @@ import { HudManager, applyCssTheme, formatTimeMs } from './ui/HudManager';
 import { SaveManager } from './ui/SaveManager';
 
 const FIXED_DT = 1 / 120;
+
+type ChipId = 'launch' | 'shield' | 'double';
+const CHIP_DEFS: readonly {
+  id: ChipId;
+  label: string;
+  labelEn: string;
+  cost: number;
+  description: string;
+}[] = [
+  { id: 'launch', label: '弹射起步', labelEn: 'LAUNCH', cost: 300, description: 'GO 瞬间获得加速与氮气。' },
+  { id: 'shield', label: '防撞护盾', labelEn: 'SHIELD', cost: 400, description: '吸收一次碰撞伤害。' },
+  { id: 'double', label: '双倍积分卡', labelEn: '2X CR', cost: 500, description: '本局结算积分翻倍。' },
+];
 
 declare global {
   interface Window {
@@ -82,9 +105,9 @@ function barPercent(value: number, max: number): number {
 }
 
 const UPGRADE_META: { key: UpgradeKeyLike; label: string; description: string }[] = [
-  { key: 'engineLevel', label: '引擎 // ENGINE', description: '+3% 极速与加速' },
-  { key: 'tiresLevel', label: '轮胎 // TIRES', description: '+4% 操控与漂移' },
-  { key: 'nitroLevel', label: '氮气 // NITRO', description: '+5% 氮气效率' },
+  { key: 'engineLevel', label: '引擎 // ENGINE', description: 'LVL 6+ 赛博超频 · 高额极速上限' },
+  { key: 'tiresLevel', label: '轮胎 // TIRES', description: 'LVL 6+ 赛博超频 · 抓地与漂移强化' },
+  { key: 'nitroLevel', label: '氮气 // NITRO', description: 'LVL 6+ 赛博超频 · 氮气效率爆发' },
 ];
 
 const UNDERGLOW_PRESETS: { value: string; label: string }[] = [
@@ -128,7 +151,7 @@ const MODE_RULES: Record<GameMode, { title: string; text: string }> = {
   },
   HOT_PURSUIT: {
     title: '警车通缉令 // HOT PURSUIT',
-    text: '三台警车追击；碰撞损失 HP，穿过检查点修复车辆，坚持完成比赛逃脱。',
+    text: '三台警车追击；高速正撞与警车碰撞扣血，擦墙轻微损伤；冲过 3 个通缉检查点即可逃脱。',
   },
   CHAMPIONSHIP: {
     title: '生涯锦标赛 // CHAMPIONSHIP',
@@ -138,9 +161,9 @@ const MODE_RULES: Record<GameMode, { title: string; text: string }> = {
 
 const CHAMPIONSHIP_POINTS = [25, 18, 15, 12, 10, 8];
 const CHAMPIONSHIP_TRACKS: Record<ChampionshipState['tier'], readonly string[]> = {
-  ROOKIE: ['monza-temple', 'monaco-harbor', 'suzuka-figure-8'],
-  MASTER: ['spa-forest', 'laguna-corkscrew', 'nurburg-green-hell'],
-  LEGEND: ['nurburg-green-hell', 'spa-forest', 'monza-temple'],
+  ROOKIE: ['neon-city', 'monaco-harbor', 'monza-temple'],
+  MASTER: ['sunset-coast', 'cloud-ridge', 'spa-forest'],
+  LEGEND: ['tokyo-bay-skyway', 'akina-hairpins', 'nurburg-green-hell'],
 };
 const TIER_LABEL: Record<ChampionshipState['tier'], string> = {
   ROOKIE: '新秀杯 // ROOKIE',
@@ -161,6 +184,7 @@ class GameApp {
   private readonly save = new SaveManager();
   private readonly menuScreen = mustGet('screen-menu');
   private readonly trackListEl = mustGet('track-list');
+  private readonly trackCategoryTabsEl = mustGet('track-category-tabs');
   private readonly carListEl = mustGet('car-list');
   private readonly carStatsEl = mustGet('car-stats');
   private readonly menuCoinsEl = mustGet('menu-coins');
@@ -177,6 +201,8 @@ class GameApp {
   private readonly garageUnlockCostEl = mustGet('garage-unlock-cost');
   private readonly paintSwatchesEl = mustGet('paint-swatches');
   private readonly upgradeListEl = mustGet('upgrade-list');
+  private readonly cosmeticShopEl = mustGet('cosmetic-shop');
+  private readonly chipShopEl = mustGet('chip-shop');
   private readonly garageStatsEl = mustGet('garage-stats');
   private readonly underglowSwatchesEl = mustGet('underglow-swatches');
   private readonly wheelStyleEl = mustGet('wheel-style-options');
@@ -223,6 +249,7 @@ class GameApp {
   private state: GameState = 'MENU';
   private selectedMode: GameMode = initialMode;
   private selectedTrackId = initialTrack.id;
+  private activeTrackCategory: TrackCategory = initialTrack.category;
   private selectedCarId = this.save.selectedCarId;
   private playerPaint = this.save.selectedColor;
   private weather: WeatherType = this.save.weather;
@@ -230,6 +257,7 @@ class GameApp {
   private garagePaint = '';
   private garagePreviewMesh: CarMesh | null = null;
   private garagePreviewAngle = 0;
+  private selectedChip: ChipId | null = null;
   private ghostEnabled = true;
   private paused = false;
   private photoMode = false;
@@ -710,6 +738,11 @@ class GameApp {
       if (!target || !target.dataset.track) return;
       this.selectTrack(target.dataset.track);
     });
+    this.trackCategoryTabsEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.track-category-tab');
+      const category = target?.dataset.category as TrackCategory | undefined;
+      if (category) this.setTrackCategory(category);
+    });
 
     this.carListEl.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest<HTMLElement>('.car-card');
@@ -719,6 +752,21 @@ class GameApp {
       else this.openGarage(carId);
     });
 
+    this.upgradeListEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.upgrade-buy');
+      const key = target?.dataset.upgrade as UpgradeKeyLike | undefined;
+      if (key) this.buyUpgrade(key);
+    });
+    this.cosmeticShopEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.cosmetic-option');
+      const id = target?.dataset.cosmetic as CosmeticId | undefined;
+      if (id) this.buyCosmetic(id);
+    });
+    this.chipShopEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.chip-card');
+      const id = target?.dataset.chip as ChipId | undefined;
+      if (id) this.buyChip(id);
+    });
     this.garageCarTabsEl.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest<HTMLElement>('.garage-tab');
       const carId = target?.dataset.carTab;
@@ -737,12 +785,6 @@ class GameApp {
       const target = (event.target as HTMLElement).closest<HTMLElement>('.paint-swatch');
       const color = target?.dataset.paint;
       if (color) this.applyPaint(color);
-    });
-
-    this.upgradeListEl.addEventListener('click', (event) => {
-      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.upgrade-buy');
-      const key = target?.dataset.upgrade as UpgradeKeyLike | undefined;
-      if (key) this.buyUpgrade(key);
     });
 
     this.underglowSwatchesEl.addEventListener('click', (event) => {
@@ -864,6 +906,7 @@ class GameApp {
     });
 
     this.renderTrackCards();
+    this.renderChips();
     this.renderCarCards();
     this.renderCarStats();
     const dailyClaimable = this.dailyManager.claimableCount;
@@ -876,15 +919,27 @@ class GameApp {
   }
 
   private renderTrackCards(): void {
-    this.trackListEl.innerHTML = TRACKS.map((track) => {
+    this.trackCategoryTabsEl.innerHTML = TRACK_CATEGORY_ORDER.map((category) => {
+      const active = category === this.activeTrackCategory ? 'is-active' : '';
+      return `<button class="track-category-tab ${active}" type="button" data-category="${category}">${TRACK_CATEGORY_LABELS[category]}</button>`;
+    }).join('');
+
+    const visible = TRACKS.filter((track) => track.category === this.activeTrackCategory);
+    this.trackListEl.innerHTML = visible.map((track) => {
       const active = track.id === this.selectedTrackId ? 'is-active' : '';
-      return `<button class="track-card ${active}" data-track="${track.id}" type="button">
+      const unlocked = this.save.isTrackUnlocked(track.id);
+      const locked = unlocked ? '' : 'is-locked';
+      const ultimate = track.ultimate ? 'is-ultimate' : '';
+      const status = unlocked
+        ? `<span class="track-diff">0${track.difficulty}</span>`
+        : `<span class="track-lock">锁定 · ${track.unlockCost ?? 800} CR</span>`;
+      return `<button class="track-card ${active} ${locked} ${ultimate}" data-track="${track.id}" type="button">
         <canvas class="track-thumb" width="112" height="76"></canvas>
         <span class="track-info">
-          <b>${track.nameZh ?? trackDisplayName(track)}</b>
+          <b>${track.ultimate ? '终极挑战 // ' : ''}${track.nameZh ?? trackDisplayName(track)}</b>
           <em>${track.name} · ${track.laps} 圈</em>
         </span>
-        <span class="track-diff">0${track.difficulty}</span>
+        ${status}
       </button>`;
     }).join('');
 
@@ -894,6 +949,25 @@ class GameApp {
       const canvas = card.querySelector<HTMLCanvasElement>('.track-thumb');
       if (track && canvas) this.drawTrackThumb(canvas, track);
     });
+  }
+
+  private setTrackCategory(category: TrackCategory): void {
+    if (this.state !== 'MENU' || category === this.activeTrackCategory) return;
+    if (this.selectedMode === 'CHAMPIONSHIP') {
+      this.showMenuToast('锦标赛赛道由赛程决定 // FIXED BY CHAMPIONSHIP');
+      return;
+    }
+    this.activeTrackCategory = category;
+    const selected = getTrackById(this.selectedTrackId);
+    if (selected.category !== category) {
+      const candidates = TRACKS.filter((track) => track.category === category);
+      const next = candidates.find((track) => this.save.isTrackUnlocked(track.id));
+      if (next) {
+        this.selectedTrackId = next.id;
+        this.buildSession(next, this.carConfig, this.playerPaint);
+      }
+    }
+    this.renderMenu();
   }
 
   private getTrackPath(track: TrackConfig): TrackPath {
@@ -1047,6 +1121,7 @@ class GameApp {
     const track = getTrackById(this.championshipTrackId());
     if (this.selectedTrackId !== track.id) {
       this.selectedTrackId = track.id;
+      this.activeTrackCategory = track.category;
       this.buildSession(track, this.carConfig, this.playerPaint);
     }
   }
@@ -1152,6 +1227,8 @@ class GameApp {
       headlights: this.weather === 'MIDNIGHT_NEON',
       nightMode:
         this.weather === 'MIDNIGHT_NEON' || this.weather === 'HEAVY_RAIN',
+      neonTrail: this.save.cosmetics.neonTrail,
+      widebodyKit: this.save.cosmetics.widebodyKit,
     };
   }
 
@@ -1267,7 +1344,17 @@ class GameApp {
     }
     if (trackId === this.selectedTrackId) return;
     const track = getTrackById(trackId);
+    if (!this.save.isTrackUnlocked(track.id)) {
+      const cost = track.unlockCost ?? 800;
+      if (!this.save.spendCoins(cost)) {
+        this.showMenuToast(`赛道未解锁 // ${cost} CR REQUIRED`);
+        return;
+      }
+      this.save.unlockTrack(track.id);
+      this.showMenuToast(`${track.nameZh ?? track.name} 已解锁 // TRACK UNLOCKED`);
+    }
     this.selectedTrackId = track.id;
+    this.activeTrackCategory = track.category;
     this.buildSession(track, this.carConfig, this.playerPaint);
     this.renderMenu();
   }
@@ -1391,8 +1478,9 @@ class GameApp {
 
     this.upgradeListEl.innerHTML = UPGRADE_META.map(({ key, label, description }) => {
       const level = upgrades[key];
-      const price = UPGRADE_PRICES[key];
+      const price = getUpgradePrice(key, level);
       const maxed = level >= MAX_UPGRADE_LEVEL;
+      const cyber = level >= CYBER_UPGRADE_START;
       const affordable = this.save.coins >= price;
       const disabled = !unlocked || maxed || !affordable;
       const buttonText = !unlocked ? '未解锁' : maxed ? 'MAX' : `${price} CR`;
@@ -1406,7 +1494,7 @@ class GameApp {
           <span>${description}</span>
           <div class="upgrade-pips">${pips}</div>
         </div>
-        <span class="upgrade-level">LVL ${level}/${MAX_UPGRADE_LEVEL}</span>
+        <span class="upgrade-level">${cyber ? '超频 ' : ''}LVL ${level}/${MAX_UPGRADE_LEVEL}</span>
         <button class="upgrade-buy" type="button" data-upgrade="${key}" ${disabled ? 'disabled' : ''}>${buttonText}</button>
       </div>`;
     }).join('');
@@ -1437,6 +1525,21 @@ class GameApp {
       return `<button class="style-option flame-option ${active}" type="button" data-flame="${value}" style="--swatch:${color}">${label}</button>`;
     }).join('');
 
+    this.cosmeticShopEl.innerHTML = COSMETIC_ITEMS.map((item) => {
+      const owned = this.save.ownsCosmetic(item.id);
+      const equipped = item.id === 'neon-trail'
+        ? this.save.cosmetics.neonTrail
+        : this.save.cosmetics.widebodyKit;
+      const active = equipped ? 'is-active' : '';
+      const disabled = !owned && this.save.coins < item.cost ? 'disabled' : '';
+      const text = !owned
+        ? `${item.nameZh} · ${item.cost} CR`
+        : equipped
+          ? `${item.nameZh} · 已装备`
+          : `${item.nameZh} · 装备`;
+      return `<button class="style-option cosmetic-option ${active}" type="button" data-cosmetic="${item.id}" ${disabled} title="${item.description}">${text}</button>`;
+    }).join('');
+
     this.tuneGripEl.value = tuning.gripVsDrift.toFixed(1);
     this.tuneSpeedEl.value = tuning.accelVsTopSpeed.toFixed(1);
     this.tuneGripValueEl.textContent = tuning.gripVsDrift.toFixed(1);
@@ -1450,7 +1553,7 @@ class GameApp {
     const upgrades = this.save.getUpgrades(carId);
     const level = upgrades[key];
     if (level >= MAX_UPGRADE_LEVEL) return;
-    const price = UPGRADE_PRICES[key];
+    const price = getUpgradePrice(key, level);
     if (!this.save.spendCoins(price)) {
       this.showMenuToast('积分不足 // NOT ENOUGH CREDITS');
       this.renderMenu();
@@ -1461,6 +1564,49 @@ class GameApp {
     const label = UPGRADE_META.find((meta) => meta.key === key)?.label ?? '升级';
     this.showMenuToast(`${label} · LVL ${level + 1}`);
     this.renderMenu();
+  }
+
+  private renderChips(): void {
+    this.chipShopEl.innerHTML = CHIP_DEFS.map((chip) => {
+      const active = this.selectedChip === chip.id ? 'is-active' : '';
+      return `<button class="chip-card ${active}" type="button" data-chip="${chip.id}">
+        <b>${chip.label}</b>
+        <span>${chip.labelEn} · ${chip.cost} CR</span>
+        <em>${chip.description}</em>
+      </button>`;
+    }).join('');
+  }
+
+  private buyChip(id: ChipId): void {
+    if (this.state !== 'MENU') return;
+    if (this.selectedChip === id) return;
+    const chip = CHIP_DEFS.find((entry) => entry.id === id);
+    if (!chip) return;
+    if (!this.save.spendCoins(chip.cost)) {
+      this.showMenuToast('积分不足 // NOT ENOUGH CREDITS');
+      return;
+    }
+    this.selectedChip = id;
+    this.showMenuToast(`${chip.label} 已装载 // ${chip.labelEn} READY`);
+    this.renderMenu();
+  }
+
+  private buyCosmetic(id: CosmeticId): void {
+    if (this.state !== 'MENU') return;
+    if (!this.save.ownsCosmetic(id)) {
+      if (!this.save.purchaseCosmetic(id)) {
+        this.showMenuToast('积分不足 // NOT ENOUGH CREDITS');
+        return;
+      }
+    } else {
+      const equipped = id === 'neon-trail'
+        ? this.save.cosmetics.neonTrail
+        : this.save.cosmetics.widebodyKit;
+      this.save.setCosmeticEquipped(id, !equipped);
+    }
+    this.refreshGaragePreviewVisual();
+    const item = COSMETIC_ITEMS.find((entry) => entry.id === id);
+    this.showMenuToast(`${item?.nameZh ?? '外观'} 已更新 // COSMETIC`);
   }
 
   private unlockCar(carId: string): void {
@@ -1676,6 +1822,13 @@ class GameApp {
   /* ------------------------------------------------------------------ */
 
   private startRace(): void {
+    if (
+      this.selectedMode !== 'CHAMPIONSHIP' &&
+      !this.save.isTrackUnlocked(this.selectedTrackId)
+    ) {
+      this.showMenuToast('赛道尚未解锁 // CIRCUIT LOCKED');
+      return;
+    }
     this.paused = false;
     this.hud.hidePause();
     this.closeGarage();
@@ -1693,9 +1846,17 @@ class GameApp {
     this.hud.show();
 
     const race = this.ensureRace();
+    const chip = this.selectedChip;
+    race.setChips({
+      launchBoost: chip === 'launch',
+      shield: chip === 'shield',
+      doubleCoins: chip === 'double',
+    });
+    this.selectedChip = null;
     race.setGhostEnabled(this.ghostEnabled);
     this.sparkSystem.clear();
     race.start();
+    this.renderChips();
     this.state = 'COUNTDOWN';
     this.cameraRig.snapTo(this.physics.position, this.physics.heading);
     this.audio.setRacing(true);
@@ -1794,6 +1955,10 @@ class GameApp {
       this.victoryBannerEl.classList.add('is-hidden');
     }
 
+    if (result.position === 1 && !result.eliminated && !result.caught) {
+      this.unlockNextTracks(result.trackId);
+    }
+
     const stats = this.race?.getDailyStats();
     if (stats) {
       const won =
@@ -1838,6 +2003,22 @@ class GameApp {
     if (result.mode === 'DRIFT_ATTACK') return result.driftMedal === 'GOLD';
     if (result.mode === 'TIME_TRIAL') return result.isNewBestLap;
     return result.position === 1;
+  }
+
+  private unlockNextTracks(trackId: string): void {
+    const unlocked: string[] = [];
+    for (const track of TRACKS) {
+      if (
+        track.unlockAfter === trackId &&
+        !this.save.isTrackUnlocked(track.id) &&
+        this.save.unlockTrack(track.id)
+      ) {
+        unlocked.push(track.nameZh ?? track.name);
+      }
+    }
+    if (unlocked.length > 0) {
+      this.showMenuToast(`新赛道解锁 // ${unlocked.join(' · ')}`, 2200);
+    }
   }
 
   private refreshDailyBadge(): void {

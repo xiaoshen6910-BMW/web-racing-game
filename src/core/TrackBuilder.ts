@@ -1203,7 +1203,7 @@ export class TrackView {
     const terrainMaterial = this.adoptMaterial(
       new THREE.MeshStandardMaterial({
         map: terrainTexture,
-        color: '#2b3346',
+        color: config.snow ? '#e8f2f7' : '#2b3346',
         roughness: 0.98,
         metalness: 0.02,
       }),
@@ -1219,7 +1219,7 @@ export class TrackView {
     const shoulderMaterial = this.adoptMaterial(
       new THREE.MeshStandardMaterial({
         map: shoulderTexture,
-        color: '#394331',
+        color: config.snow ? '#edf6fb' : '#394331',
         roughness: 0.96,
         metalness: 0.01,
         side: THREE.DoubleSide,
@@ -1412,6 +1412,24 @@ export class TrackView {
       );
       group.add(edge);
     }
+    if (this.config.gutter) {
+      const gutterMaterial = this.adoptMaterial(
+        new THREE.MeshStandardMaterial({
+          color: '#3b4b46',
+          roughness: 0.34,
+          metalness: 0.55,
+        }),
+      );
+      for (const side of [-1, 1]) {
+        const gutter = new THREE.Mesh(
+          buildRibbon(path, side * (half - 0.72), side * (half - 0.42), 0.028),
+          gutterMaterial,
+        );
+        gutter.renderOrder = 2;
+        group.add(gutter);
+      }
+    }
+
     const glowMaterial = this.adoptMaterial(
       new THREE.MeshBasicMaterial({
         color: config.neonColor,
@@ -1517,6 +1535,7 @@ export class TrackView {
     this.buildGrandstands();
     this.buildAdGantries();
     this.buildBrakeBoards();
+    if (config.causeway) this.buildCauseway();
     this.buildTrackLights();
     this.clampTerrainAgainstRoads();
     this.finalizeRenderBounds();
@@ -2944,7 +2963,15 @@ export class TrackView {
     const scenery = this.config.scenery ?? 'city';
     const buildingBaseY = scenery === 'harbor' ? this.harborLandTopY : GROUND_Y;
     const count =
-      scenery === 'forest' ? 22 : scenery === 'mountain' ? 18 : scenery === 'harbor' ? 70 : 110;
+      scenery === 'forest'
+        ? 22
+        : scenery === 'mountain'
+          ? 18
+          : scenery === 'harbor'
+            ? 70
+            : this.config.denseCity
+              ? 172
+              : 110;
     const meshA = new THREE.InstancedMesh(geometry, materialA, Math.ceil(count / 2));
     const meshB = new THREE.InstancedMesh(geometry, materialB, Math.ceil(count / 2));
     meshA.name = 'city-buildings-a';
@@ -2974,10 +3001,12 @@ export class TrackView {
       const x = THREE.MathUtils.lerp(bbox.min.x, bbox.max.x, rand());
       const z = THREE.MathUtils.lerp(bbox.min.z, bbox.max.z, rand());
       if (scenery === 'harbor' && x < this.harborShoreX + 35) continue;
-      const width = 14 + rand() * 26;
-      const depth = 14 + rand() * 26;
+      const width = this.config.denseCity ? 11 + rand() * 18 : 14 + rand() * 26;
+      const depth = this.config.denseCity ? 11 + rand() * 20 : 14 + rand() * 26;
       if (!this.isSafePropLocation(x, z, 8 + Math.max(width, depth) * 0.6)) continue;
-      const height = 24 + Math.pow(rand(), 1.8) * 125;
+      const height = this.config.denseCity
+        ? 32 + Math.pow(rand(), 1.45) * 160
+        : 24 + Math.pow(rand(), 1.8) * 125;
       const yaw = rand() * Math.PI;
       dummy.position.set(x, buildingBaseY + height / 2, z);
       dummy.rotation.set(0, yaw, 0);
@@ -3182,6 +3211,9 @@ export class TrackView {
     const stickMaterial = this.adoptMaterial(
       new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
     );
+    const stadiumLightMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({ color: '#fff1c9', toneMapped: false }),
+    );
     const tiers = new THREE.InstancedMesh(box, tierMaterial, placements.length * 5);
     const roofs = new THREE.InstancedMesh(box, roofMaterial, placements.length);
     const supports = new THREE.InstancedMesh(box, supportMaterial, placements.length * 2);
@@ -3195,6 +3227,11 @@ export class TrackView {
       fanCapacity,
     );
     const sticks = new THREE.InstancedMesh(box, stickMaterial, fanCapacity);
+    const stadiumLights = new THREE.InstancedMesh(
+      box,
+      stadiumLightMaterial,
+      placements.length * 3,
+    );
     tiers.name = 'grandstand-tiers';
     roofs.name = 'grandstand-roofs';
     supports.name = 'grandstand-supports';
@@ -3202,6 +3239,7 @@ export class TrackView {
     bodies.name = 'crowd-bodies';
     heads.name = 'crowd-heads';
     sticks.name = 'crowd-sticks';
+    stadiumLights.name = 'grandstand-stadium-lights';
     bodies.frustumCulled = false;
     heads.frustumCulled = false;
     sticks.frustumCulled = false;
@@ -3227,6 +3265,7 @@ export class TrackView {
     let bodyIndex = 0;
     let headIndex = 0;
     let stickIndex = 0;
+    let stadiumLightIndex = 0;
     let seed = 55123;
     const rand = (): number => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -3295,7 +3334,7 @@ export class TrackView {
 
           dummy.position.copy(stickBase);
           dummy.rotation.set(0, stand.yaw, 0.08);
-          dummy.scale.set(0.045, 0.46, 0.045);
+          dummy.scale.set(0.04, 0.3, 0.04);
           dummy.updateMatrix();
           sticks.setMatrixAt(stickIndex, dummy.matrix);
           stickColor.set(stickColors[Math.floor(rand() * stickColors.length)]!);
@@ -3320,6 +3359,24 @@ export class TrackView {
       dummy.updateMatrix();
       roofs.setMatrixAt(roofIndex++, dummy.matrix);
 
+      // Warm in-roof light bars plus a real point light wash the tiers and
+      // crowd below instead of leaving the stand in silhouette.
+      for (let row = 0; row < 3; row++) {
+        const lightCenter = stand.center
+          .clone()
+          .addScaledVector(stand.outward, 1.1 + row * 2.0);
+        lightCenter.y = stand.baseY + 3.94;
+        dummy.position.copy(lightCenter);
+        dummy.rotation.set(0, stand.yaw, 0);
+        dummy.scale.set(0.12, 0.055, 21.5);
+        dummy.updateMatrix();
+        stadiumLights.setMatrixAt(stadiumLightIndex++, dummy.matrix);
+      }
+      const wash = new THREE.PointLight('#ffe4b8', 15, 32, 2);
+      wash.position.copy(stand.center).addScaledVector(stand.outward, 2.8);
+      wash.position.y = stand.baseY + 3.55;
+      this.group.add(wash);
+
       for (const end of [-1, 1]) {
         const support = stand.center
           .clone()
@@ -3340,14 +3397,15 @@ export class TrackView {
     bodies.count = bodyIndex;
     heads.count = headIndex;
     sticks.count = stickIndex;
-    for (const mesh of [tiers, roofs, supports, foundations, bodies, heads, sticks]) {
+    stadiumLights.count = stadiumLightIndex;
+    for (const mesh of [tiers, roofs, supports, foundations, bodies, heads, sticks, stadiumLights]) {
       mesh.instanceMatrix.needsUpdate = true;
     }
     if (tiers.instanceColor) tiers.instanceColor.needsUpdate = true;
     if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
     if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
     if (sticks.instanceColor) sticks.instanceColor.needsUpdate = true;
-    this.group.add(tiers, roofs, supports, foundations, bodies, heads, sticks);
+    this.group.add(tiers, roofs, supports, foundations, bodies, heads, sticks, stadiumLights);
 
     this.confettiPositions.fill(9999);
     const ribbonGeometry = new THREE.PlaneGeometry(1.25, 0.11);
@@ -3449,9 +3507,9 @@ export class TrackView {
       let target = 0;
       if (focus) {
         const distance = Math.hypot(focus.x - center.x, focus.z - center.z);
-        if (distance < 60) {
-          target = 1 - distance / 60;
-          proximity = Math.max(proximity, 1 - distance / 60);
+        if (distance < 85) {
+          target = 1 - distance / 85;
+          proximity = Math.max(proximity, 1 - distance / 85);
         }
       }
       if (celebration) {
@@ -3495,9 +3553,9 @@ export class TrackView {
       this.crowdDummy.rotation.set(
         0,
         fan.yaw,
-        0.08 + Math.sin(time * 9 + fan.phase) * 0.82 * excitement,
+        0.06 + Math.sin(time * 9 + fan.phase) * 0.5 * excitement,
       );
-      this.crowdDummy.scale.set(0.045, 0.46, 0.045);
+      this.crowdDummy.scale.set(0.04, 0.3, 0.04);
       this.crowdDummy.updateMatrix();
       sticks.setMatrixAt(i, this.crowdDummy.matrix);
     }
@@ -3688,6 +3746,54 @@ export class TrackView {
       back.rotation.y = Math.PI;
       gate.add(back);
       this.group.add(gate);
+    }
+  }
+
+  private buildCauseway(): void {
+    const { path, config } = this;
+    const half = path.halfWidth;
+    const steel = this.adoptMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#283747',
+        metalness: 0.82,
+        roughness: 0.32,
+      }),
+    );
+    const cable = this.adoptMaterial(
+      new THREE.LineBasicMaterial({
+        color: config.neonColor,
+        transparent: true,
+        opacity: 0.8,
+        toneMapped: false,
+      }),
+    );
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const towerGeometry = new THREE.CylinderGeometry(0.7, 1.1, 24, 8);
+    for (const progress of [0.1, 0.24, 0.4, 0.58, 0.74, 0.9]) {
+      const frame = path.frameAt(progress);
+      const yaw = Math.atan2(frame.flatTangent.x, frame.flatTangent.z);
+      for (const side of [-1, 1]) {
+        const base = frame.position
+          .clone()
+          .addScaledVector(frame.right, side * (half + 3.8));
+        const tower = new THREE.Mesh(towerGeometry, steel);
+        tower.position.set(base.x, frame.position.y + 12, base.z);
+        tower.rotation.y = yaw;
+        this.group.add(tower);
+        const top = new THREE.Vector3(base.x, frame.position.y + 23.5, base.z);
+        const deck = frame.position
+          .clone()
+          .addScaledVector(frame.right, side * (half + 0.3));
+        deck.y += 8.8;
+        const cableGeometry = new THREE.BufferGeometry().setFromPoints([top, deck]);
+        this.group.add(new THREE.Line(cableGeometry, cable));
+      }
+      const beam = new THREE.Mesh(box, steel);
+      beam.position.copy(frame.position);
+      beam.position.y += 9.2;
+      beam.rotation.y = yaw;
+      beam.scale.set(half * 2 + 8.4, 0.38, 0.62);
+      this.group.add(beam);
     }
   }
 
@@ -3910,7 +4016,9 @@ export class TrackView {
       harbor: ['#fff0ce', '#ffd9a3', '#2a3240', '#303b45'],
       city: ['#c9d9bd', '#d9b995', '#202b3a', '#2a3442'],
     };
-    const [dayTint, sunsetTint, midnightTint, stormTint] = terrainTints[scenery];
+    const [dayTint, sunsetTint, midnightTint, stormTint] = this.config.snow
+      ? (['#f2fbff', '#e1eef6', '#dfeaf2', '#e6f1f7'] as const)
+      : terrainTints[scenery];
     const tint = daylight
       ? dayTint
       : sunset

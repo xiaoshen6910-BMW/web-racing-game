@@ -3,10 +3,11 @@ import type {
   EffectiveCarStats,
   PlayerUpgrades,
   ProTuningConfig,
+  UpgradeKeyLike,
 } from '../types/game';
 
 /**
- * Seven original arcade machines. Every name, badge and body is an original
+ * Twelve selectable arcade machines plus the hidden prototype. Every name, badge and body is an original
  * code — no manufacturer logos or trademarked model names are used. The
  * proportions and aero signatures are inspired by classic performance eras
  * while remaining fully procedural.
@@ -107,6 +108,71 @@ export const CARS: readonly CarConfig[] = [
     unlockCost: 2200,
   },
   {
+    id: 'gtr-r34',
+    name: 'GTR-R34',
+    model: 'gtr-r34',
+    archetype: 'BALANCED',
+    baseMaxSpeed: 70,
+    baseAcceleration: 30,
+    baseHandling: 2.72,
+    driftFactor: 1.16,
+    primaryColor: '#7f93ad',
+    accentColor: '#ff334d',
+    unlockCost: 2600,
+  },
+  {
+    id: 'rx7-fd',
+    name: 'RX7-FD',
+    model: 'rx7-fd',
+    archetype: 'DRIFT',
+    baseMaxSpeed: 66,
+    baseAcceleration: 28.5,
+    baseHandling: 3.02,
+    driftFactor: 1.38,
+    primaryColor: '#ff3d3d',
+    accentColor: '#161820',
+    unlockCost: 3100,
+  },
+  {
+    id: 'huayra-bc',
+    name: 'HUAYRA-BC',
+    model: 'huayra-bc',
+    archetype: 'SPEED',
+    baseMaxSpeed: 77,
+    baseAcceleration: 31,
+    baseHandling: 2.82,
+    driftFactor: 1.14,
+    primaryColor: '#c7cbd2',
+    accentColor: '#d8b56a',
+    unlockCost: 3900,
+  },
+  {
+    id: 'jesko-abs',
+    name: 'JESKO-ABS',
+    model: 'jesko-abs',
+    archetype: 'SPEED',
+    baseMaxSpeed: 81,
+    baseAcceleration: 33,
+    baseHandling: 2.7,
+    driftFactor: 1.11,
+    primaryColor: '#f4f6fb',
+    accentColor: '#2196ff',
+    unlockCost: 5100,
+  },
+  {
+    id: 'chiron-ss',
+    name: 'CHIRON-SS',
+    model: 'chiron-ss',
+    archetype: 'SPEED',
+    baseMaxSpeed: 84,
+    baseAcceleration: 34,
+    baseHandling: 2.62,
+    driftFactor: 1.08,
+    primaryColor: '#113a72',
+    accentColor: '#d7b56d',
+    unlockCost: 6500,
+  },
+  {
     id: 'apex-proto',
     name: 'APEX-PROTO',
     model: 'svj-bull',
@@ -137,18 +203,55 @@ export const PAINT_PRESETS: readonly string[] = [
   '#ff3355',
 ];
 
+export const COSMETIC_ITEMS: readonly {
+  id: import('../types/game').CosmeticId;
+  nameZh: string;
+  nameEn: string;
+  cost: number;
+  description: string;
+}[] = [
+  {
+    id: 'neon-trail',
+    nameZh: '车尾霓虹光带',
+    nameEn: 'NEON TRAIL',
+    cost: 1200,
+    description: '高速时由车尾两侧拉出青/粉色霓虹光带。',
+  },
+  {
+    id: 'widebody-kit',
+    nameZh: '赛博宽体包围',
+    nameEn: 'WIDEBODY KIT',
+    cost: 1800,
+    description: '加宽轮拱、侧裙与前唇，提升视觉压迫感。',
+  },
+];
+
 export const ARCHETYPE_LABEL: Record<CarConfig['archetype'], string> = {
   BALANCED: '全能型 // ALL-ROUNDER',
   SPEED: '极速型 // TOP-SPEED',
   DRIFT: '漂移型 // DRIFT KING',
 };
 
-export const MAX_UPGRADE_LEVEL = 5;
+export const MAX_UPGRADE_LEVEL = 10;
+export const CYBER_UPGRADE_START = 6;
 export const UPGRADE_PRICES = {
   engineLevel: 140,
   tiresLevel: 120,
   nitroLevel: 160,
 } as const;
+/** Cyber-overclock prices for reaching levels 6..10. */
+export const CYBER_UPGRADE_PRICES: Record<UpgradeKeyLike, readonly number[]> = {
+  engineLevel: [1500, 2200, 3000, 4000, 5000],
+  tiresLevel: [1400, 2000, 2800, 3800, 4800],
+  nitroLevel: [1600, 2300, 3100, 4100, 5000],
+};
+
+export function getUpgradePrice(key: UpgradeKeyLike, currentLevel: number): number {
+  if (currentLevel >= CYBER_UPGRADE_START - 1) {
+    return CYBER_UPGRADE_PRICES[key][Math.min(4, currentLevel - 5)] ?? 5000;
+  }
+  return UPGRADE_PRICES[key];
+}
 
 export function getCarById(id: string): CarConfig {
   return CARS.find((car) => car.id === id) ?? CARS[0]!;
@@ -164,18 +267,23 @@ export function getDefaultUpgrades(): PlayerUpgrades {
 
 /**
  * Upgrade math:
- *  - engine: +3% top speed & acceleration per level
- *  - tires:  +4% handling & drift charge per level
- *  - nitro:  +5% nitro charge efficiency per level
+ *  - levels 2-5: engine +3%, tires +4%, nitro +5% per level
+ *  - levels 6-10 (cyber overclock): engine +4.5%, tires +5%, nitro +6%
  */
 export function resolveCarStats(
   car: CarConfig,
   upgrades: PlayerUpgrades,
   tuning: ProTuningConfig = { gripVsDrift: 0, accelVsTopSpeed: 0 },
 ): EffectiveCarStats {
-  const engine = 1 + 0.03 * (upgrades.engineLevel - 1);
-  const tires = 1 + 0.04 * (upgrades.tiresLevel - 1);
-  const nitro = 1 + 0.05 * (upgrades.nitroLevel - 1);
+  const engineLevel = Math.min(MAX_UPGRADE_LEVEL, Math.max(1, upgrades.engineLevel));
+  const tiresLevel = Math.min(MAX_UPGRADE_LEVEL, Math.max(1, upgrades.tiresLevel));
+  const nitroLevel = Math.min(MAX_UPGRADE_LEVEL, Math.max(1, upgrades.nitroLevel));
+  const engineCyber = Math.max(0, engineLevel - 5);
+  const tiresCyber = Math.max(0, tiresLevel - 5);
+  const nitroCyber = Math.max(0, nitroLevel - 5);
+  const engine = 1 + 0.03 * (Math.min(5, engineLevel) - 1) + 0.045 * engineCyber;
+  const tires = 1 + 0.04 * (Math.min(5, tiresLevel) - 1) + 0.05 * tiresCyber;
+  const nitro = 1 + 0.05 * (Math.min(5, nitroLevel) - 1) + 0.06 * nitroCyber;
   // Pro tuning is a trade-off, not a free upgrade:
   // gear bias -> top speed at the cost of acceleration; grip bias -> sharper
   // steering and less drift, drift bias -> the inverse.

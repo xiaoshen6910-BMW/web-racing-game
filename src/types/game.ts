@@ -12,6 +12,7 @@ export type WeatherType =
   | 'MIDNIGHT_NEON'
   | 'HEAVY_RAIN';
 export type WheelStyle = 'SPOKE_5' | 'MULTI_SPOKE' | 'AERO_DISC';
+export type CosmeticId = 'neon-trail' | 'widebody-kit';
 export type FlameColor = 'CYAN_BLUE' | 'NEON_PURPLE' | 'SOLAR_GOLD' | 'TOXIC_GREEN';
 export type CarArchetype = 'BALANCED' | 'SPEED' | 'DRIFT';
 export type CarModelId =
@@ -21,7 +22,12 @@ export type CarModelId =
   | 'r8-v10'
   | 'amg-gt'
   | 'f40-scuderia'
-  | 'svj-bull';
+  | 'svj-bull'
+  | 'gtr-r34'
+  | 'rx7-fd'
+  | 'huayra-bc'
+  | 'jesko-abs'
+  | 'chiron-ss';
 
 export interface CarConfig {
   id: string;
@@ -70,6 +76,7 @@ export interface ChampionshipState {
 }
 
 export type TrackScenery = 'city' | 'forest' | 'harbor' | 'mountain';
+export type TrackCategory = 'URBAN' | 'COASTAL' | 'MOUNTAIN' | 'PRO';
 
 export interface TrackConfig {
   id: string;
@@ -92,6 +99,24 @@ export interface TrackConfig {
   tunnelRanges?: [number, number][];
   /** Optional banked corners. Angle is radians; positive raises the right edge. */
   bankedCorners?: { progress: number; span: number; angle: number }[];
+  /** Four-tab circuit category. */
+  category: TrackCategory;
+  /** Credit price when the track is not yet unlocked. */
+  unlockCost?: number;
+  /** Unlock by winning this track (or buying it directly). */
+  unlockAfter?: string;
+  /** Nürburgring is the post-12 ultimate challenge. */
+  ultimate?: boolean;
+  /** Snow/ice dressing for alpine circuits. */
+  snow?: boolean;
+  /** Drainage gutter visual on mountain hairpins. */
+  gutter?: boolean;
+  /** Dense rectilinear tower blocks for Shinjuku. */
+  denseCity?: boolean;
+  /** Extra bridge/viaduct dressing for bay or causeway circuits. */
+  overpass?: boolean;
+  /** Extra long bridge piers and cables. */
+  causeway?: boolean;
 }
 
 export interface RacerState {
@@ -122,9 +147,9 @@ export interface GhostFrame {
 }
 
 export interface PlayerUpgrades {
-  engineLevel: number; // 1 ~ 5
-  tiresLevel: number; // 1 ~ 5
-  nitroLevel: number; // 1 ~ 5
+  engineLevel: number; // 1 ~ 10 (6-10 cyber overclock)
+  tiresLevel: number; // 1 ~ 10
+  nitroLevel: number; // 1 ~ 10
 }
 
 export type UpgradeKeyLike = keyof PlayerUpgrades;
@@ -148,12 +173,18 @@ export interface PlayerSaveData {
   weather: WeatherType;
   visualCustom: VisualCustomConfig;
   proTuning: ProTuningConfig;
+  cosmetics: {
+    owned: CosmeticId[];
+    neonTrail: boolean;
+    widebodyKit: boolean;
+  };
   dailyBounties: DailyBounty[];
   championship: ChampionshipState;
   /** Friend ghosts loaded from challenge codes, keyed by track id. */
   ghostChallenges: {
     [trackId: string]: BestLapRecord & { label?: string };
   };
+  unlockedTracks: string[];
 }
 
 /** Resolved car performance after applying garage upgrades. */

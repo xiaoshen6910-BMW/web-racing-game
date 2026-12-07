@@ -185,6 +185,7 @@
 
           <div class="menu-lobby">
             <section class="lobby-panel lobby-setup">
+              <div class="setup-scroll">
               <div class="lobby-title"><span>比赛设置 // RACE SETUP</span><em>01</em></div>
               <div class="mode-switch" id="mode-switch">
                 <button class="mode-btn" type="button" data-mode="TIME_TRIAL">计时赛 // TIME</button>
@@ -197,6 +198,13 @@
               <div id="mode-rules" class="mode-rules">
                 <b id="mode-rules-title">计时赛 // TIME TRIAL</b>
                 <span id="mode-rules-text">单人挑战最佳圈速，幽灵车同步领跑。</span>
+              </div>
+              <div class="lobby-label">赛道 // CIRCUIT</div>
+              <div id="track-category-tabs" class="track-category-tabs"></div>
+              <div id="track-list" class="track-list"></div>
+              <div class="lobby-record">
+                <span>赛道纪录 // TRACK RECORD</span>
+                <b id="menu-best-lap">--:--.---</b>
               </div>
               <button id="btn-ghost" class="ghost-toggle" type="button" aria-pressed="true">
                 <span class="ghost-toggle-dot"></span>
@@ -215,18 +223,16 @@
                   <button class="weather-btn" type="button" data-weather="HEAVY_RAIN">暴雨 // STORM</button>
                 </div>
               </div>
-              <div class="lobby-label">赛道 // CIRCUIT</div>
-              <div id="track-list" class="track-list"></div>
-              <div class="lobby-record">
-                <span>赛道纪录 // TRACK RECORD</span>
-                <b id="menu-best-lap">--:--.---</b>
               </div>
-              <div class="menu-actions">
-                <button id="btn-start" class="primary-btn" type="button">
-                  <span class="btn-glow"></span>
-                  <span class="btn-label">开始比赛 // START ENGINE</span>
-                  <span class="btn-sub" id="start-mode-label">TIME TRIAL · 3 LAPS</span>
-                </button>
+              <div class="setup-footer">
+                <div id="chip-shop" class="chip-shop" aria-label="赛前黑科技芯片"></div>
+                <div class="menu-actions">
+                  <button id="btn-start" class="primary-btn" type="button">
+                    <span class="btn-glow"></span>
+                    <span class="btn-label">开始比赛 // START ENGINE</span>
+                    <span class="btn-sub" id="start-mode-label">TIME TRIAL · 3 LAPS</span>
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -296,6 +302,10 @@
               <div class="garage-section">
                 <div class="lobby-label">尾焰 // FLAME</div>
                 <div id="flame-style-options" class="style-options"></div>
+              </div>
+              <div class="garage-section">
+                <div class="lobby-label">赛博外观 // COSMETICS</div>
+                <div id="cosmetic-shop" class="style-options cosmetic-shop"></div>
               </div>
               <div class="garage-section pro-tuning">
                 <div class="lobby-label">专业调校 // PRO TUNING</div>

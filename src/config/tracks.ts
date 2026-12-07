@@ -11,9 +11,10 @@ import type { TrackConfig } from '../types/game';
  * control point; the closed spline still flows through every point. Y is the
  * road surface height.
  */
-export const TRACKS: readonly TrackConfig[] = [
+const CORE_TRACKS: readonly TrackConfig[] = [
   {
     id: 'suzuka-figure-8',
+    category: 'PRO',
     startControlIndex: 1,
     name: 'SUZUKA FIGURE-8',
     nameZh: '铃鹿双环',
@@ -59,6 +60,7 @@ export const TRACKS: readonly TrackConfig[] = [
   },
   {
     id: 'monza-temple',
+    category: 'PRO',
     startControlIndex: 1,
     name: 'MONZA TEMPLE',
     nameZh: '蒙扎高速殿堂',
@@ -100,6 +102,7 @@ export const TRACKS: readonly TrackConfig[] = [
   },
   {
     id: 'monaco-harbor',
+    category: 'COASTAL',
     startControlIndex: 1,
     name: 'MONACO HARBOR',
     nameZh: '摩纳哥海港街道',
@@ -149,6 +152,7 @@ export const TRACKS: readonly TrackConfig[] = [
   },
   {
     id: 'spa-forest',
+    category: 'PRO',
     startControlIndex: 1,
     name: 'SPA FOREST',
     nameZh: '斯帕森林起伏',
@@ -185,6 +189,7 @@ export const TRACKS: readonly TrackConfig[] = [
   },
   {
     id: 'laguna-corkscrew',
+    category: 'MOUNTAIN',
     startControlIndex: 1,
     name: 'LAGUNA CORKSCREW',
     nameZh: '拉古纳螺旋坡',
@@ -228,9 +233,13 @@ export const TRACKS: readonly TrackConfig[] = [
   },
   {
     id: 'nurburg-green-hell',
+    category: 'PRO',
+    ultimate: true,
+    unlockAfter: 'spa-forest',
+    unlockCost: 1500,
     startControlIndex: 1,
-    name: 'NURBURG GREEN HELL',
-    nameZh: '纽博格林地狱',
+    name: 'NURBURGRING NORDSCHLEIFE',
+    nameZh: '纽博格林北环',
     difficulty: 3,
     roadWidth: 20,
     laps: 2,
@@ -292,4 +301,216 @@ export const DIFFICULTY_LABEL: Record<TrackConfig['difficulty'], string> = {
   1: '新手 // NOVICE',
   2: '进阶 // PRO',
   3: '传奇 // LEGEND',
+};
+
+
+/* ------------------------------------------------------------------ */
+/*  V3 circuit expansion                                               */
+/* ------------------------------------------------------------------ */
+
+const coreById = (id: string): TrackConfig => {
+  const track = CORE_TRACKS.find((candidate) => candidate.id === id);
+  if (!track) throw new Error(`Missing base track ${id}`);
+  return track;
+};
+
+const copiedPoints = (id: string): [number, number, number][] =>
+  coreById(id).controlPoints.map((point) => [point[0], point[1], point[2]]);
+
+const transformedPoints = (
+  id: string,
+  scaleX: number,
+  scaleZ: number,
+  rotation: number,
+  yOffset = 0,
+): [number, number, number][] => {
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  return coreById(id).controlPoints.map(([x, y, z]) => [
+    (x * cos - z * sin) * scaleX,
+    y + yOffset,
+    (x * sin + z * cos) * scaleZ,
+  ]);
+};
+
+const V3_TRACKS: TrackConfig[] = [
+  {
+    id: 'neon-city',
+    category: 'URBAN',
+    name: 'NEON CITY',
+    nameZh: '霓虹都市',
+    difficulty: 1,
+    roadWidth: 18,
+    laps: 2,
+    skyColor: '#08051b',
+    fogColor: '#1a0b35',
+    roadColor: '#12121b',
+    neonColor: '#c05cff',
+    scenery: 'city',
+    denseCity: true,
+    boostPadProgress: [0.1, 0.28, 0.46, 0.64, 0.84],
+    startControlIndex: 1,
+    unlockAfter: 'monza-temple',
+    unlockCost: 800,
+    controlPoints: transformedPoints('monza-temple', 0.86, 0.86, -0.1),
+  },
+  {
+    id: 'tokyo-bay-skyway',
+    category: 'URBAN',
+    name: 'TOKYO BAY SKYWAY',
+    nameZh: '东京湾高架',
+    difficulty: 2,
+    roadWidth: 19,
+    laps: 2,
+    skyColor: '#020b19',
+    fogColor: '#08243d',
+    roadColor: '#101820',
+    neonColor: '#33e8ff',
+    scenery: 'city',
+    overpass: true,
+    boostPadProgress: [0.08, 0.22, 0.37, 0.56, 0.74, 0.9],
+    startControlIndex: 2,
+    unlockAfter: 'neon-city',
+    unlockCost: 900,
+    controlPoints: transformedPoints('suzuka-figure-8', 1.04, 1.04, 0.08),
+  },
+  {
+    id: 'shinjuku-grid',
+    category: 'URBAN',
+    name: 'SHINJUKU GRID',
+    nameZh: '新宿不夜城',
+    difficulty: 3,
+    roadWidth: 16,
+    laps: 3,
+    skyColor: '#0b0318',
+    fogColor: '#2b0b37',
+    roadColor: '#17111d',
+    neonColor: '#ff2a85',
+    scenery: 'city',
+    denseCity: true,
+    boostPadProgress: [0.12, 0.3, 0.46, 0.7, 0.87],
+    startControlIndex: 1,
+    unlockAfter: 'tokyo-bay-skyway',
+    unlockCost: 1250,
+    controlPoints: transformedPoints('monaco-harbor', 0.92, 0.92, Math.PI / 2),
+  },
+  {
+    id: 'sunset-coast',
+    category: 'COASTAL',
+    name: 'SUNSET COAST',
+    nameZh: '落日海岸',
+    difficulty: 1,
+    roadWidth: 20,
+    laps: 2,
+    skyColor: '#ff8a4c',
+    fogColor: '#8a4238',
+    roadColor: '#241b1c',
+    neonColor: '#ffb347',
+    scenery: 'harbor',
+    boostPadProgress: [0.1, 0.26, 0.44, 0.63, 0.82],
+    startControlIndex: 1,
+    unlockAfter: 'monaco-harbor',
+    unlockCost: 850,
+    controlPoints: transformedPoints('monza-temple', 1.0, 1.0, 0.16, 0.5),
+  },
+  {
+    id: 'miami-causeway',
+    category: 'COASTAL',
+    name: 'MIAMI CAUSEWAY',
+    nameZh: '迈阿密跨海大桥',
+    difficulty: 2,
+    roadWidth: 21,
+    laps: 2,
+    skyColor: '#ff70b7',
+    fogColor: '#34204e',
+    roadColor: '#171724',
+    neonColor: '#54f5ff',
+    scenery: 'harbor',
+    causeway: true,
+    overpass: true,
+    boostPadProgress: [0.08, 0.23, 0.39, 0.57, 0.76, 0.91],
+    startControlIndex: 1,
+    unlockAfter: 'sunset-coast',
+    unlockCost: 1100,
+    controlPoints: transformedPoints('monza-temple', 1.24, 0.88, -0.06),
+  },
+  {
+    id: 'cloud-ridge',
+    category: 'MOUNTAIN',
+    name: 'CLOUD RIDGE',
+    nameZh: '云端山道',
+    difficulty: 2,
+    roadWidth: 17,
+    laps: 2,
+    skyColor: '#18243a',
+    fogColor: '#43536b',
+    roadColor: '#171b20',
+    neonColor: '#8fd8ff',
+    scenery: 'mountain',
+    boostPadProgress: [0.1, 0.28, 0.5, 0.7, 0.88],
+    startControlIndex: 1,
+    unlockAfter: 'spa-forest',
+    unlockCost: 900,
+    controlPoints: copiedPoints('laguna-corkscrew'),
+  },
+  {
+    id: 'akina-hairpins',
+    category: 'MOUNTAIN',
+    name: 'AKINA HAIRPINS',
+    nameZh: '秋名五连发卡',
+    difficulty: 3,
+    roadWidth: 15,
+    laps: 3,
+    skyColor: '#07140f',
+    fogColor: '#173326',
+    roadColor: '#101812',
+    neonColor: '#a7ff5e',
+    scenery: 'mountain',
+    gutter: true,
+    boostPadProgress: [0.12, 0.28, 0.48, 0.67, 0.86],
+    startControlIndex: 1,
+    unlockAfter: 'cloud-ridge',
+    unlockCost: 1000,
+    controlPoints: transformedPoints('laguna-corkscrew', 0.88, 0.88, -0.22, 1.2),
+  },
+  {
+    id: 'alpine-glacier',
+    category: 'MOUNTAIN',
+    name: 'ALPINE GLACIER',
+    nameZh: '阿尔卑斯雪岭',
+    difficulty: 3,
+    roadWidth: 18,
+    laps: 2,
+    skyColor: '#b9d8ef',
+    fogColor: '#dceaf5',
+    roadColor: '#dfe9ee',
+    neonColor: '#75f4ff',
+    scenery: 'mountain',
+    snow: true,
+    tunnelRanges: [[0.44, 0.55]],
+    boostPadProgress: [0.09, 0.26, 0.44, 0.64, 0.83],
+    startControlIndex: 1,
+    unlockAfter: 'akina-hairpins',
+    unlockCost: 1350,
+    controlPoints: copiedPoints('spa-forest'),
+  },
+];
+
+export const TRACKS: readonly TrackConfig[] = [
+  ...CORE_TRACKS.filter((track) => track.id !== 'laguna-corkscrew'),
+  ...V3_TRACKS,
+];
+
+export const TRACK_CATEGORY_ORDER: readonly import('../types/game').TrackCategory[] = [
+  'URBAN',
+  'COASTAL',
+  'MOUNTAIN',
+  'PRO',
+];
+
+export const TRACK_CATEGORY_LABELS: Record<import('../types/game').TrackCategory, string> = {
+  URBAN: '都市霓虹 // URBAN',
+  COASTAL: '海岸风情 // COASTAL',
+  MOUNTAIN: '山道险峰 // MOUNTAIN',
+  PRO: 'F1 殿堂 // PRO CIRCUITS',
 };

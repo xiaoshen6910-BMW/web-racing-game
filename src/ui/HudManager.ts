@@ -183,7 +183,7 @@ export class HudManager {
       CHAMPIONSHIP: '生涯锦标赛 // CHAMPIONSHIP',
     };
     this.modeTagEl.textContent = modeLabels[mode];
-    this.lapTotalEl.textContent = String(trackView.config.laps);
+    this.lapTotalEl.textContent = String(mode === 'HOT_PURSUIT' ? 3 : trackView.config.laps);
     this.standingsPanel.classList.toggle(
       'is-hidden',
       mode !== 'AI_RACE' && mode !== 'ELIMINATION' && mode !== 'CHAMPIONSHIP',
@@ -324,7 +324,7 @@ export class HudManager {
       this.pursuitHpValue.textContent = String(Math.round(hp));
       this.pursuitHpFill.style.width = `${hp}%`;
       this.pursuitHpFill.classList.toggle('is-low', hp <= 30);
-      this.pursuitCheckpointsEl.textContent = `检查点 ${data.pursuitCheckpoints ?? 0}`;
+      this.pursuitCheckpointsEl.textContent = `检查点 ${data.pursuitCheckpoints ?? 0}/3`;
       this.pursuitPoliceEl.textContent = `警车 ${data.pursuitPolice ?? 0}`;
       this.pursuitHud.classList.toggle('is-caught', Boolean(data.pursuitCaught));
     }

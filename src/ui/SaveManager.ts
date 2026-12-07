@@ -3,6 +3,7 @@ import type {
   ChampionshipState,
   DailyBounty,
   FlameColor,
+  CosmeticId,
   GhostFrame,
   PlayerSaveData,
   PlayerUpgrades,
@@ -14,13 +15,28 @@ import type {
 } from '../types/game';
 import {
   CARS,
+  COSMETIC_ITEMS,
   DEFAULT_UNLOCKED_CAR_IDS,
   getDefaultUpgrades,
   isKnownCarId,
   MAX_UPGRADE_LEVEL,
 } from '../config/cars';
+import { TRACKS } from '../config/tracks';
 
 const SAVE_KEY = 'neon-velocity-save-v1';
+
+const DEFAULT_UNLOCKED_TRACK_IDS: readonly string[] = [
+  'suzuka-figure-8',
+  'monza-temple',
+  'monaco-harbor',
+  'spa-forest',
+];
+
+/** Profiles created before V3 keep every circuit they already had. */
+const LEGACY_UNLOCKED_TRACK_IDS: readonly string[] = [
+  ...DEFAULT_UNLOCKED_TRACK_IDS,
+  'nurburg-green-hell',
+];
 
 const DEFAULT_VISUAL: VisualCustomConfig = {
   bodyColor: '#ff8a00',
@@ -182,6 +198,21 @@ function sanitizeGhostChallenges(value: unknown): PlayerSaveData['ghostChallenge
   return output;
 }
 
+function sanitizeCosmetics(value: unknown): PlayerSaveData['cosmetics'] {
+  const source = value && typeof value === 'object'
+    ? (value as Partial<PlayerSaveData['cosmetics']>)
+    : {};
+  const known = new Set(COSMETIC_ITEMS.map((item) => item.id));
+  const owned = Array.isArray(source.owned)
+    ? source.owned.filter((id): id is CosmeticId => typeof id === 'string' && known.has(id as CosmeticId))
+    : [];
+  return {
+    owned: Array.from(new Set(owned)),
+    neonTrail: owned.includes('neon-trail') && Boolean(source.neonTrail),
+    widebodyKit: owned.includes('widebody-kit') && Boolean(source.widebodyKit),
+  };
+}
+
 /**
  * Persistent player profile.
  * V2 fields are merged over the V1 shape; V1 coins, unlocks, upgrades and best
@@ -212,9 +243,11 @@ export class SaveManager {
         bodyColor: CARS[0]!.primaryColor,
       },
       proTuning: { ...DEFAULT_TUNING },
+      cosmetics: { owned: [], neonTrail: false, widebodyKit: false },
       dailyBounties: [],
       championship: { ...DEFAULT_CHAMPIONSHIP, standings: {} },
       ghostChallenges: {},
+      unlockedTracks: [...DEFAULT_UNLOCKED_TRACK_IDS],
     };
   }
 
@@ -244,9 +277,13 @@ export class SaveManager {
         weather: isWeather(parsed.weather) ? parsed.weather : base.weather,
         visualCustom: sanitizeVisual(parsed.visualCustom, selectedColor),
         proTuning: sanitizeTuning(parsed.proTuning),
+        cosmetics: sanitizeCosmetics(parsed.cosmetics),
         dailyBounties: sanitizeBounties(parsed.dailyBounties),
         championship: sanitizeChampionship(parsed.championship),
         ghostChallenges: sanitizeGhostChallenges(parsed.ghostChallenges),
+        unlockedTracks: Array.isArray(parsed.unlockedTracks)
+          ? parsed.unlockedTracks.filter((id): id is string => typeof id === 'string')
+          : [...LEGACY_UNLOCKED_TRACK_IDS],
       };
     } catch {
       return this.createDefault();
@@ -302,9 +339,18 @@ export class SaveManager {
     // Keep the legacy paint field and the V2 paint field in sync.
     this.data.visualCustom.bodyColor = this.data.selectedColor;
     this.data.proTuning = sanitizeTuning(this.data.proTuning);
+    this.data.cosmetics = sanitizeCosmetics(this.data.cosmetics);
     this.data.dailyBounties = sanitizeBounties(this.data.dailyBounties);
     this.data.championship = sanitizeChampionship(this.data.championship);
     this.data.ghostChallenges = sanitizeGhostChallenges(this.data.ghostChallenges);
+    const knownTracks = new Set(TRACKS.map((track) => track.id));
+    this.data.unlockedTracks = Array.isArray(this.data.unlockedTracks)
+      ? this.data.unlockedTracks.filter((id) => knownTracks.has(id))
+      : [];
+    for (const id of DEFAULT_UNLOCKED_TRACK_IDS) {
+      if (!this.data.unlockedTracks.includes(id)) this.data.unlockedTracks.push(id);
+    }
+    this.data.unlockedTracks = Array.from(new Set(this.data.unlockedTracks));
   }
 
   private write(): void {
@@ -347,6 +393,10 @@ export class SaveManager {
     return this.data.proTuning;
   }
 
+  get cosmetics(): Readonly<PlayerSaveData['cosmetics']> {
+    return this.data.cosmetics;
+  }
+
   get dailyBounties(): readonly DailyBounty[] {
     return this.data.dailyBounties;
   }
@@ -357,6 +407,22 @@ export class SaveManager {
 
   isCarUnlocked(carId: string): boolean {
     return this.data.unlockedCars.includes(carId);
+  }
+
+  get unlockedTracks(): readonly string[] {
+    return this.data.unlockedTracks;
+  }
+
+  isTrackUnlocked(trackId: string): boolean {
+    return this.data.unlockedTracks.includes(trackId);
+  }
+
+  unlockTrack(trackId: string): boolean {
+    if (!TRACKS.some((track) => track.id === trackId)) return false;
+    if (this.isTrackUnlocked(trackId)) return false;
+    this.data.unlockedTracks.push(trackId);
+    this.write();
+    return true;
   }
 
   getUpgrades(carId: string): PlayerUpgrades {
@@ -414,6 +480,28 @@ export class SaveManager {
 
   setProTuning(tuning: ProTuningConfig): void {
     this.data.proTuning = sanitizeTuning(tuning);
+    this.write();
+  }
+
+  ownsCosmetic(id: CosmeticId): boolean {
+    return this.data.cosmetics.owned.includes(id);
+  }
+
+  purchaseCosmetic(id: CosmeticId): boolean {
+    const item = COSMETIC_ITEMS.find((entry) => entry.id === id);
+    if (!item || this.ownsCosmetic(id)) return false;
+    if (!this.spendCoins(item.cost)) return false;
+    this.data.cosmetics.owned.push(id);
+    if (id === 'neon-trail') this.data.cosmetics.neonTrail = true;
+    if (id === 'widebody-kit') this.data.cosmetics.widebodyKit = true;
+    this.write();
+    return true;
+  }
+
+  setCosmeticEquipped(id: CosmeticId, equipped: boolean): void {
+    if (!this.ownsCosmetic(id)) return;
+    if (id === 'neon-trail') this.data.cosmetics.neonTrail = equipped;
+    if (id === 'widebody-kit') this.data.cosmetics.widebodyKit = equipped;
     this.write();
   }
 

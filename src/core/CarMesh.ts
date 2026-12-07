@@ -27,6 +27,8 @@ export interface CarMeshOptions {
   policeLights?: boolean;
   headlights?: boolean;
   nightMode?: boolean;
+  neonTrail?: boolean;
+  widebodyKit?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -536,7 +538,19 @@ interface ModelSpec {
   engineGlass?: boolean;
   sideblade?: boolean;
   sideIntakes?: 'twin' | 'single' | 'large';
-  wing: 'supra' | 'nsx' | 'dtm' | 'duck' | 'active' | 'f40' | 'svj';
+  wing:
+    | 'supra'
+    | 'nsx'
+    | 'dtm'
+    | 'duck'
+    | 'active'
+    | 'f40'
+    | 'svj'
+    | 'gtr'
+    | 'rx7'
+    | 'huayra'
+    | 'jesko'
+    | 'chiron';
 }
 
 const MODEL_SPECS: Record<CarModelId, ModelSpec> = {
@@ -703,6 +717,123 @@ const MODEL_SPECS: Record<CarModelId, ModelSpec> = {
       [1.7, 0.56],
       [2.1, 0.44],
       [2.34, 0.28],
+    ],
+  },
+  'gtr-r34': {
+    nose: 2.32,
+    tail: -2.28,
+    bodyWidth: 2.0,
+    trackWidth: 0.98,
+    frontAxle: 1.42,
+    rearAxle: -1.38,
+    smooth: false,
+    roofBlack: true,
+    sideIntakes: 'single',
+    wing: 'gtr',
+    top: [
+      [-2.28, 0.92],
+      [-1.95, 1.02],
+      [-1.4, 1.04],
+      [-0.8, 1.22],
+      [-0.2, 1.3],
+      [0.3, 1.27],
+      [0.7, 1.12],
+      [1.2, 1.02],
+      [1.9, 0.88],
+      [2.32, 0.62],
+    ],
+  },
+  'rx7-fd': {
+    nose: 2.26,
+    tail: -2.2,
+    bodyWidth: 1.86,
+    trackWidth: 0.92,
+    frontAxle: 1.38,
+    rearAxle: -1.34,
+    smooth: true,
+    roofBlack: true,
+    wing: 'rx7',
+    top: [
+      [-2.2, 0.64],
+      [-1.8, 0.78],
+      [-1.2, 0.88],
+      [-0.5, 0.95],
+      [0.1, 1.0],
+      [0.5, 0.92],
+      [1.0, 0.78],
+      [1.6, 0.64],
+      [2.26, 0.4],
+    ],
+  },
+  'huayra-bc': {
+    nose: 2.4,
+    tail: -2.28,
+    bodyWidth: 2.0,
+    trackWidth: 0.98,
+    frontAxle: 1.46,
+    rearAxle: -1.4,
+    smooth: true,
+    engineGlass: true,
+    sideIntakes: 'large',
+    wing: 'huayra',
+    top: [
+      [-2.28, 0.8],
+      [-1.9, 0.92],
+      [-1.3, 1.02],
+      [-0.7, 1.08],
+      [-0.1, 1.1],
+      [0.5, 1.0],
+      [1.0, 0.84],
+      [1.6, 0.7],
+      [2.4, 0.42],
+    ],
+  },
+  'jesko-abs': {
+    nose: 2.5,
+    tail: -2.4,
+    bodyWidth: 2.04,
+    trackWidth: 1.0,
+    frontAxle: 1.52,
+    rearAxle: -1.45,
+    smooth: true,
+    roofBlack: true,
+    sideIntakes: 'large',
+    wing: 'jesko',
+    top: [
+      [-2.4, 0.72],
+      [-2.0, 0.85],
+      [-1.45, 0.98],
+      [-0.85, 1.06],
+      [-0.25, 1.1],
+      [0.35, 1.02],
+      [0.9, 0.86],
+      [1.5, 0.7],
+      [2.0, 0.54],
+      [2.5, 0.36],
+    ],
+  },
+  'chiron-ss': {
+    nose: 2.4,
+    tail: -2.32,
+    bodyWidth: 2.08,
+    trackWidth: 1.02,
+    frontAxle: 1.46,
+    rearAxle: -1.4,
+    smooth: true,
+    engineGlass: true,
+    sideIntakes: 'large',
+    wing: 'chiron',
+    top: [
+      [-2.32, 0.78],
+      [-1.9, 0.88],
+      [-1.35, 0.98],
+      [-0.75, 1.08],
+      [-0.1, 1.12],
+      [0.45, 1.05],
+      [1.0, 0.9],
+      [1.6, 0.76],
+      [2.0, 0.6],
+      [2.4, 0.4],
     ],
   },
 };
@@ -929,6 +1060,8 @@ export class CarMesh {
   private readonly detail: 'full' | 'simple';
   private readonly wheelStyle: WheelStyle;
   private readonly flameColor: FlameColor;
+  private readonly neonTrailEquipped: boolean;
+  private readonly widebodyKit: boolean;
   private readonly underglowColor: string;
   private readonly policeLights: boolean;
   private readonly headlights: boolean;
@@ -955,6 +1088,8 @@ export class CarMesh {
 
   private readonly flames: Flame[] = [];
   private readonly flameGlows: THREE.Sprite[] = [];
+  private readonly neonTrailMeshes: THREE.Mesh[] = [];
+  private readonly neonTrailMaterials: THREE.MeshBasicMaterial[] = [];
   private readonly wheelRadius = 0.37;
   private trackWidth = 0.88;
   private bodyHalfWidth = 0.9;
@@ -978,6 +1113,8 @@ export class CarMesh {
     this.detail = options.detail ?? (this.ghost ? 'simple' : 'full');
     this.wheelStyle = options.wheelStyle ?? 'MULTI_SPOKE';
     this.flameColor = options.flameColor ?? 'CYAN_BLUE';
+    this.neonTrailEquipped = options.neonTrail ?? false;
+    this.widebodyKit = options.widebodyKit ?? false;
     this.underglowColor =
       options.underglowColor ?? options.accentColor ?? config.accentColor;
     this.policeLights = options.policeLights ?? false;
@@ -989,6 +1126,7 @@ export class CarMesh {
       options.primaryColor ?? config.primaryColor,
       options.accentColor ?? config.accentColor,
     );
+    if (this.neonTrailEquipped) this.buildNeonTrail(options.accentColor ?? config.accentColor);
     if (!this.ghost) {
       this.smoke = new DriftSmoke();
       this.skid = new SkidTrail();
@@ -1168,17 +1306,22 @@ export class CarMesh {
 
     // ---- Wipers + bonnet louvres --------------------------------
     if (this.detail === 'full') {
-      for (const side of [-1, 1]) {
-        const wiper = this.addBox(
-          0.038,
-          0.018,
-          0.48,
-          side * 0.3,
-          roofY * 0.815,
-          0.68,
-          carbonMat,
-        );
-        wiper.rotation.z = side * 0.22;
+      if (this.style === 'jesko-abs') {
+        const wiper = this.addBox(0.04, 0.02, 0.98, 0, roofY * 0.82, 0.4, carbonMat);
+        wiper.rotation.z = 0.2;
+      } else {
+        for (const side of [-1, 1]) {
+          const wiper = this.addBox(
+            0.038,
+            0.018,
+            0.48,
+            side * 0.3,
+            roofY * 0.815,
+            0.68,
+            carbonMat,
+          );
+          wiper.rotation.z = side * 0.22;
+        }
       }
       if (spec.engineGlass) {
         for (let i = 0; i < 4; i++) {
@@ -1282,7 +1425,23 @@ export class CarMesh {
     this.bodyGroup.add(tailGlow);
 
     // ---- Exhausts ------------------------------------------------
-    if (this.style === 'svj-bull') {
+    if (this.style === 'huayra-bc') {
+      for (let i = 0; i < 4; i++) {
+        const x = -0.24 + i * 0.16;
+        const exhaust = new THREE.Mesh(
+          this.track(new THREE.CylinderGeometry(0.045, 0.055, 0.26, 10)),
+          carbonMat,
+        );
+        exhaust.rotation.x = Math.PI / 2;
+        exhaust.position.set(x, 0.39, tail + 0.02);
+        this.bodyGroup.add(exhaust);
+        const tip = new THREE.Mesh(this.track(new THREE.CircleGeometry(0.038, 10)), accentMat);
+        tip.position.set(x, 0.39, tail - 0.13);
+        tip.rotation.y = Math.PI;
+        this.bodyGroup.add(tip);
+        this.exhaustTips.push(new THREE.Vector3(x, 0.39, tail - 0.15));
+      }
+    } else if (this.style === 'svj-bull') {
       const exhaust = new THREE.Mesh(
         this.track(new THREE.CylinderGeometry(0.16, 0.19, 0.3, 6)),
         carbonMat,
@@ -1330,6 +1489,53 @@ export class CarMesh {
     this.addWheel(this.trackWidth, axleFront, tireMat, rimMat, caliperMat, discMat, true);
     this.addWheel(-this.trackWidth, axleRear, tireMat, rimMat, caliperMat, discMat, false);
     this.addWheel(this.trackWidth, axleRear, tireMat, rimMat, caliperMat, discMat, false);
+
+    if (this.widebodyKit) {
+      // Aggressive flare kit: wider arches, side blades and a deeper splitter.
+      for (const side of [-1, 1]) {
+        for (const axle of [axleFront, axleRear]) {
+          const flare = this.addBox(
+            0.22,
+            0.2,
+            1.16,
+            side * (halfWidth + 0.105),
+            0.53,
+            axle,
+            carbonMat,
+          );
+          flare.rotation.z = side * 0.06;
+          this.addBox(
+            0.025,
+            0.07,
+            0.84,
+            side * (halfWidth + 0.22),
+            0.61,
+            axle,
+            accentMat,
+          );
+        }
+        this.addBox(
+          0.16,
+          0.12,
+          2.75,
+          side * (halfWidth + 0.16),
+          0.3,
+          -0.02,
+          carbonMat,
+        );
+        this.addBox(
+          0.035,
+          0.035,
+          2.35,
+          side * (halfWidth + 0.25),
+          0.35,
+          -0.02,
+          accentMat,
+        );
+      }
+      const lip = this.addBox(splitterWidth + 0.22, 0.045, 0.6, 0, 0.17, front - 0.24, carbonMat);
+      lip.rotation.x = spec.smooth ? -0.04 : -0.075;
+    }
 
     // Widebody arch lips wrap the exposed tyres and break up the side surface.
     const wheelWellMaterial = this.material(
@@ -1689,6 +1895,72 @@ export class CarMesh {
         }
         break;
       }
+      case 'gtr-r34': {
+        this.addBox(1.5, 0.16, 0.06, 0, 0.39, z, carbon);
+        for (const side of [-1, 1]) {
+          this.addBox(0.24, 0.1, 0.035, side * 0.36, 0.61, z, headlight);
+          this.addRoundLamp(side * 0.66, 0.61, z - 0.025, 0.075, carbon, headlight);
+          this.addBox(0.42, 0.02, 0.025, side * 0.55, 0.54, z, accent);
+          this.addBox(0.2, 0.17, 0.04, side * 0.84, 0.4, z, carbon);
+        }
+        break;
+      }
+      case 'rx7-fd': {
+        for (const side of [-1, 1]) {
+          this.addBox(0.46, 0.035, 0.34, side * 0.57, 0.76, front - 0.27, carbon);
+          this.addBox(0.4, 0.03, 0.035, side * 0.57, 0.73, z, headlight);
+          this.addBox(0.35, 0.018, 0.025, side * 0.57, 0.67, z - 0.01, accent);
+        }
+        this.addBox(1.32, 0.1, 0.045, 0, 0.33, z, carbon);
+        break;
+      }
+      case 'huayra-bc': {
+        this.addBox(1.36, 0.14, 0.055, 0, 0.34, z, carbon);
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < 2; i++) {
+            const flap = this.addBox(
+              0.36,
+              0.025,
+              0.22,
+              side * (0.48 + i * 0.27),
+              0.58 + i * 0.11,
+              z - 0.05,
+              i === 0 ? headlight : accent,
+            );
+            flap.rotation.z = side * (0.12 + i * 0.12);
+          }
+        }
+        const intake = new THREE.Mesh(
+          this.track(new THREE.CylinderGeometry(0.24, 0.24, 0.055, 8)),
+          carbon,
+        );
+        intake.rotation.x = Math.PI / 2;
+        intake.position.set(0, 0.43, z - 0.03);
+        this.bodyGroup.add(intake);
+        break;
+      }
+      case 'jesko-abs': {
+        this.addBox(1.46, 0.1, 0.055, 0, 0.34, z, carbon);
+        for (const side of [-1, 1]) {
+          const upper = this.addBox(0.42, 0.024, 0.03, side * 0.55, 0.64, z, headlight);
+          upper.rotation.z = side * 0.2;
+          const lower = this.addBox(0.2, 0.022, 0.03, side * 0.78, 0.55, z, headlight);
+          lower.rotation.z = -side * 0.35;
+          this.addBox(0.025, 0.2, 0.03, side * 0.72, 0.58, z - 0.01, accent);
+        }
+        this.addBox(0.46, 0.18, 0.04, 0, 0.44, z, carbon);
+        break;
+      }
+      case 'chiron-ss': {
+        this.addBox(1.72, 0.11, 0.055, 0, 0.34, z, carbon);
+        for (const side of [-1, 1]) {
+          this.addBox(0.4, 0.026, 0.03, side * 0.55, 0.63, z, headlight);
+          this.addBox(0.03, 0.24, 0.03, side * 0.79, 0.63, z, headlight);
+          this.addBox(0.025, 0.24, 0.03, side * 0.73, 0.6, z - 0.005, accent);
+          this.addRoundLamp(side * 0.54, 0.57, z - 0.02, 0.06, carbon, headlight);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -1762,6 +2034,49 @@ export class CarMesh {
         }
         break;
       }
+      case 'gtr-r34': {
+        this.addBox(1.82, 0.3, 0.06, 0, 0.68, z + 0.01, carbon);
+        for (const side of [-1, 1]) {
+          this.addRoundLamp(side * 0.36, 0.68, z, 0.1, tailLamp, tailCore);
+          this.addRoundLamp(side * 0.65, 0.68, z, 0.1, tailLamp, tailCore);
+        }
+        this.addBox(1.4, 0.018, 0.025, 0, 0.48, z, accent);
+        break;
+      }
+      case 'rx7-fd': {
+        this.addBox(1.7, 0.07, 0.04, 0, 0.71, z, tailLamp);
+        for (const side of [-1, 1]) {
+          this.addRoundLamp(side * 0.56, 0.67, z, 0.065, tailLamp, tailCore);
+          this.addBox(0.18, 0.035, 0.035, side * 0.78, 0.64, z, tailCore);
+        }
+        this.addBox(1.15, 0.018, 0.03, 0, 0.49, z, accent);
+        break;
+      }
+      case 'huayra-bc': {
+        this.addBox(1.66, 0.06, 0.04, 0, 0.72, z, tailLamp);
+        this.addBox(1.3, 0.035, 0.045, 0, 0.72, z - 0.01, carbon);
+        for (const side of [-1, 1]) {
+          const flap = this.addBox(0.46, 0.022, 0.24, side * 0.56, 0.82, z - 0.06, carbon);
+          flap.rotation.z = side * 0.2;
+          this.addBox(0.42, 0.012, 0.035, side * 0.56, 0.85, z - 0.1, accent);
+        }
+        break;
+      }
+      case 'jesko-abs': {
+        this.addBox(1.86, 0.035, 0.035, 0, 0.72, z, tailLamp);
+        this.addBox(1.3, 0.028, 0.045, 0, 0.72, z - 0.01, tailCore);
+        this.addBox(0.05, 0.34, 0.05, 0, 0.82, z - 0.1, carbon);
+        break;
+      }
+      case 'chiron-ss': {
+        this.addBox(2.02, 0.08, 0.045, 0, 0.71, z, tailLamp);
+        for (const side of [-1, 1]) {
+          this.addBox(0.28, 0.28, 0.04, side * 0.9, 0.68, z + 0.005, carbon);
+          this.addBox(0.035, 0.26, 0.035, side * 0.85, 0.68, z - 0.01, tailCore);
+        }
+        this.addBox(1.6, 0.018, 0.025, 0, 0.49, z, accent);
+        break;
+      }
       default:
         break;
     }
@@ -1829,7 +2144,65 @@ export class CarMesh {
       }
     }
 
-    if (this.style === 'r8-v10' || this.style === 'svj-bull') {
+    if (this.style === 'gtr-r34') {
+      for (const side of [-1, 1]) {
+        this.addBox(0.05, 0.16, 0.9, side * (halfWidth + 0.015), 0.5, -0.22, carbon);
+        this.addBox(0.018, 0.1, 0.04, side * (halfWidth + 0.045), 0.62, -0.22, accent);
+        this.addBox(0.18, 0.12, 1.1, side * (halfWidth + 0.04), 0.4, 0.62, carbon);
+      }
+    }
+    if (this.style === 'rx7-fd') {
+      for (const side of [-1, 1]) {
+        this.addBox(0.05, 0.24, 0.95, side * (halfWidth + 0.02), 0.52, -0.5, carbon);
+        this.addBox(0.018, 0.11, 0.04, side * (halfWidth + 0.05), 0.64, -0.35, accent);
+      }
+    }
+    if (this.style === 'huayra-bc') {
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 2; i++) {
+          this.addBox(
+            0.05,
+            0.2,
+            0.55,
+            side * (halfWidth + 0.02),
+            0.5 + i * 0.035,
+            0.1 - i * 0.72,
+            carbon,
+          );
+          this.addBox(
+            0.016,
+            0.05,
+            0.04,
+            side * (halfWidth + 0.05),
+            0.61 + i * 0.035,
+            0.22 - i * 0.72,
+            accent,
+          );
+        }
+      }
+    }
+    if (this.style === 'jesko-abs') {
+      for (const side of [-1, 1]) {
+        this.addBox(0.06, 0.28, 1.2, side * (halfWidth + 0.02), 0.5, -0.38, carbon);
+        this.addBox(0.018, 0.13, 0.05, side * (halfWidth + 0.055), 0.63, -0.05, accent);
+      }
+    }
+    if (this.style === 'chiron-ss') {
+      for (const side of [-1, 1]) {
+        this.addBox(0.028, 0.035, 1.7, side * (halfWidth + 0.04), 0.7, 0.08, accent);
+        this.addBox(0.028, 0.28, 0.035, side * (halfWidth + 0.04), 0.7, 0.92, accent);
+        this.addBox(0.028, 0.28, 0.035, side * (halfWidth + 0.04), 0.55, -0.76, accent);
+        this.addBox(0.05, 0.18, 0.55, side * (halfWidth + 0.015), 0.48, -0.05, carbon);
+      }
+    }
+
+    if (
+      this.style === 'r8-v10' ||
+      this.style === 'svj-bull' ||
+      this.style === 'huayra-bc' ||
+      this.style === 'jesko-abs' ||
+      this.style === 'chiron-ss'
+    ) {
       const engineCover = new THREE.Mesh(
         this.track(
           makeQuad([
@@ -1938,8 +2311,121 @@ export class CarMesh {
         this.addBox(width, 0.015, 0.045, 0, 1.34, tail + 0.2, accent);
         break;
       }
+      case 'gtr': {
+        const width = bodyWidth + 0.3;
+        addSupports(width, 1.3, tail + 0.38, 0.44);
+        const wing = this.addBox(width, 0.07, 0.52, 0, 1.33, tail + 0.4, carbon);
+        wing.rotation.x = -0.06;
+        for (const side of [-1, 1]) {
+          this.addBox(0.065, 0.34, 0.62, side * (width / 2), 1.35, tail + 0.39, carbon);
+          this.addBox(0.02, 0.36, 0.045, side * (width / 2 + 0.035), 1.36, tail + 0.26, accent);
+        }
+        break;
+      }
+      case 'rx7': {
+        const width = bodyWidth + 0.36;
+        addSupports(width, 1.18, tail + 0.42, 0.42);
+        const wing = this.addBox(width, 0.06, 0.56, 0, 1.21, tail + 0.44, carbon);
+        wing.rotation.x = -0.1;
+        for (const side of [-1, 1]) {
+          this.addBox(0.055, 0.46, 0.7, side * (width / 2), 1.23, tail + 0.42, carbon);
+          this.addBox(0.018, 0.04, 0.5, side * (width / 2 + 0.03), 1.42, tail + 0.42, accent);
+        }
+        break;
+      }
+      case 'huayra': {
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < 2; i++) {
+            const flap = this.addBox(
+              0.54,
+              0.035,
+              0.3,
+              side * (0.38 + i * 0.37),
+              0.9 + i * 0.07,
+              tail + 0.24,
+              carbon,
+            );
+            flap.rotation.x = -0.2;
+            flap.rotation.z = side * 0.08;
+            this.addBox(
+              0.5,
+              0.012,
+              0.04,
+              side * (0.38 + i * 0.37),
+              0.925 + i * 0.07,
+              tail + 0.12,
+              accent,
+            );
+          }
+        }
+        const spine = this.addBox(0.06, 0.12, 0.46, 0, 0.94, tail + 0.2, carbon);
+        spine.rotation.x = -0.2;
+        break;
+      }
+      case 'jesko': {
+        const width = bodyWidth + 0.42;
+        addSupports(width, 1.54, tail + 0.5, 0.62);
+        const lower = this.addBox(width, 0.055, 0.5, 0, 1.54, tail + 0.52, carbon);
+        lower.rotation.x = -0.08;
+        const upper = this.addBox(width * 0.94, 0.05, 0.44, 0, 1.82, tail + 0.45, carbon);
+        upper.rotation.x = -0.14;
+        for (const side of [-1, 1]) {
+          this.addBox(0.055, 0.5, 0.68, side * (width / 2), 1.68, tail + 0.48, carbon);
+        }
+        this.addBox(width * 0.9, 0.014, 0.045, 0, 1.85, tail + 0.3, accent);
+        break;
+      }
+      case 'chiron': {
+        const width = bodyWidth + 0.2;
+        addSupports(width, 1.04, tail + 0.32, 0.18);
+        const wing = this.addBox(width, 0.04, 0.36, 0, 1.06, tail + 0.34, carbon);
+        wing.rotation.x = -0.16;
+        for (const side of [-1, 1]) {
+          this.addBox(0.04, 0.1, 0.3, side * (width / 2), 1.11, tail + 0.33, carbon);
+        }
+        this.addBox(width * 0.88, 0.012, 0.04, 0, 1.085, tail + 0.2, accent);
+        break;
+      }
       default:
         break;
+    }
+  }
+
+  private buildNeonTrail(accentColor: string): void {
+    const canvas = document.createElement('canvas');
+    canvas.width = 8;
+    canvas.height = 128;
+    const context = canvas.getContext('2d')!;
+    const gradient = context.createLinearGradient(0, 128, 0, 0);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.9)');
+    gradient.addColorStop(0.35, 'rgba(255,255,255,0.5)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 8, 128);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    this.textures.push(texture);
+    for (const side of [-1, 1]) {
+      const material = this.material(
+        new THREE.MeshBasicMaterial({
+          map: texture,
+          color: accentColor,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        }),
+      );
+      const mesh = new THREE.Mesh(this.track(new THREE.PlaneGeometry(0.17, 3.6)), material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(side * (this.bodyHalfWidth + 0.12), 0.29, this.rear - 1.45);
+      mesh.renderOrder = 4;
+      this.bodyGroup.add(mesh);
+      this.neonTrailMeshes.push(mesh);
+      this.neonTrailMaterials.push(material);
     }
   }
 
@@ -2263,6 +2749,7 @@ export class CarMesh {
       this.accentMaterial.color.set(accentColor);
       this.smoke?.setColor(accentColor);
       this.skid?.setColor(accentColor);
+      for (const material of this.neonTrailMaterials) material.color.set(accentColor);
     }
   }
 
@@ -2352,6 +2839,23 @@ export class CarMesh {
     for (const glow of this.flameGlows) {
       glow.scale.set(glowScale, glowScale, 1);
       glow.visible = flameIntensity > 0.06;
+    }
+
+    if (this.neonTrailMeshes.length > 0) {
+      const neonActive =
+        !this.ghost && Math.abs(speed) > this.config.baseMaxSpeed * 0.55;
+      const neonOpacity = neonActive ? 0.82 : 0;
+      for (let i = 0; i < this.neonTrailMaterials.length; i++) {
+        const material = this.neonTrailMaterials[i]!;
+        material.opacity = THREE.MathUtils.lerp(
+          material.opacity,
+          neonOpacity,
+          1 - Math.exp(-8 * dt),
+        );
+        const mesh = this.neonTrailMeshes[i]!;
+        mesh.visible = material.opacity > 0.01;
+        mesh.scale.y = 0.75 + Math.min(0.7, speedRatio * 0.65);
+      }
     }
 
     if (this.nitroTrail && !this.ghost) {

@@ -32,9 +32,16 @@ export class SynthAudio {
   private nitroFilter: BiquadFilterNode | null = null;
   private roadGain: GainNode | null = null;
   private sirenGain: GainNode | null = null;
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenLfo: OscillatorNode | null = null;
+  private sirenLfoGain: GainNode | null = null;
+  private sirenFilter: BiquadFilterNode | null = null;
   private sirenActive = false;
+  private sirenWail = true;
+  private sirenModeChanged = 0;
   private crowdGain: GainNode | null = null;
   private crowdSwellGain: GainNode | null = null;
+  private crowdClapGain: GainNode | null = null;
   private readonly crowdFormants: BiquadFilterNode[] = [];
   private readonly crowdFormantGains: GainNode[] = [];
   private crowdMix = 0;
@@ -223,18 +230,27 @@ export class SynthAudio {
     sirenGain.connect(master);
     const sirenOsc = context.createOscillator();
     sirenOsc.type = 'sawtooth';
-    sirenOsc.frequency.value = 680;
+    sirenOsc.frequency.value = 1080;
+    const sirenFilter = context.createBiquadFilter();
+    sirenFilter.type = 'bandpass';
+    sirenFilter.frequency.value = 1100;
+    sirenFilter.Q.value = 1.15;
     const sirenLfo = context.createOscillator();
     sirenLfo.type = 'sine';
-    sirenLfo.frequency.value = 1.35;
+    sirenLfo.frequency.value = 0.55;
     const sirenLfoGain = context.createGain();
-    sirenLfoGain.gain.value = 210;
-    sirenOsc.connect(sirenGain);
+    sirenLfoGain.gain.value = 400;
+    sirenOsc.connect(sirenFilter);
+    sirenFilter.connect(sirenGain);
     sirenLfo.connect(sirenLfoGain);
     sirenLfoGain.connect(sirenOsc.frequency);
     sirenOsc.start();
     sirenLfo.start();
     this.sirenGain = sirenGain;
+    this.sirenOsc = sirenOsc;
+    this.sirenFilter = sirenFilter;
+    this.sirenLfo = sirenLfo;
+    this.sirenLfoGain = sirenLfoGain;
 
     // Three stacked vocal formants turn pink noise into a packed grandstand.
     // 450 Hz / 950 Hz / 2400 Hz approximate an open, cheering "ah" vowel.
@@ -266,6 +282,35 @@ export class SynthAudio {
       this.crowdFormantGains.push(formantGain);
     }
     crowdNoise.start();
+    // Sparse hand-clap transients: short noise bursts with exponential tails
+    // create an applause layer on top of the vowel formants.
+    const clap = context.createBuffer(1, Math.floor(context.sampleRate * 4), context.sampleRate);
+    const clapData = clap.getChannelData(0);
+    let clapIndex = 0;
+    while (clapIndex < clapData.length) {
+      const burst = Math.max(1, Math.floor(context.sampleRate * (0.018 + Math.random() * 0.03)));
+      const strength = 0.35 + Math.random() * 0.65;
+      for (let i = 0; i < burst && clapIndex + i < clapData.length; i++) {
+        const decay = Math.exp(-i / (burst * 0.34));
+        clapData[clapIndex + i] += (Math.random() * 2 - 1) * strength * decay;
+      }
+      clapIndex += Math.floor(context.sampleRate * (0.035 + Math.random() * 0.11));
+    }
+    const clapSource = context.createBufferSource();
+    clapSource.buffer = clap;
+    clapSource.loop = true;
+    const clapFilter = context.createBiquadFilter();
+    clapFilter.type = 'bandpass';
+    clapFilter.frequency.value = 2200;
+    clapFilter.Q.value = 0.8;
+    const clutterGain = context.createGain();
+    clutterGain.gain.value = 0;
+    clapSource.connect(clapFilter);
+    clapFilter.connect(clutterGain);
+    clutterGain.connect(crowdSwellGain);
+    clapSource.start();
+    this.crowdClapGain = clutterGain;
+
     this.crowdSwellGain = crowdSwellGain;
     this.crowdGain = crowdGain;
   }
@@ -278,8 +323,10 @@ export class SynthAudio {
     this.crowdMix = strength * near;
     const now = context.currentTime;
     // A 60 m proximity boost with a softer falloff than a plain linear ramp.
-    const level = strength * (0.018 + Math.pow(near, 0.72) * 0.165);
+    // Three times louder than the V2 crowd bed so the stands dominate the mix.
+    const level = strength * (0.054 + Math.pow(near, 0.72) * 0.495);
     this.crowdGain.gain.setTargetAtTime(level, now, 0.18);
+    this.crowdClapGain?.gain.setTargetAtTime(strength * near * 0.16, now, 0.2);
     // Random crowd swells re-target every 0.6-1.7 s.
     if (now > this.crowdSwellNext) {
       this.crowdSwellNext = now + 0.6 + Math.random() * 1.1;
@@ -309,15 +356,37 @@ export class SynthAudio {
   setSiren(active: boolean): void {
     if (this.sirenActive === active) return;
     this.sirenActive = active;
-    if (this.context && this.sirenGain) {
-      this.sirenGain.gain.setTargetAtTime(active ? 0.032 : 0, this.context.currentTime, 0.08);
+    const context = this.context;
+    if (context && this.sirenGain) {
+      // Loud, compressed sawtooth siren rather than the old muted low wave.
+      this.sirenGain.gain.setTargetAtTime(active ? 0.14 : 0, context.currentTime, 0.07);
+      if (active) {
+        this.sirenModeChanged = context.currentTime;
+        this.sirenWail = true;
+        this.applySirenMode(context.currentTime);
+      }
     }
+  }
+
+  private applySirenMode(now: number): void {
+    if (!this.sirenOsc || !this.sirenFilter || !this.sirenLfo || !this.sirenLfoGain) return;
+    // Wail: slow 680-1480 Hz sweep. Yelp: fast, urgent alternating sweep.
+    this.sirenLfo.type = this.sirenWail ? 'sine' : 'square';
+    this.sirenLfo.frequency.setTargetAtTime(this.sirenWail ? 0.55 : 3.6, now, 0.08);
+    this.sirenLfoGain.gain.setTargetAtTime(this.sirenWail ? 400 : 380, now, 0.08);
+    this.sirenOsc.frequency.setTargetAtTime(1080, now, 0.06);
+    this.sirenFilter?.frequency.setTargetAtTime(this.sirenWail ? 1050 : 1450, now, 0.08);
   }
 
   update(state: EngineAudioState): void {
     const context = this.context;
     if (!context || !this.started) return;
     const now = context.currentTime;
+    if (this.sirenActive && now - this.sirenModeChanged > 2.4) {
+      this.sirenModeChanged = now;
+      this.sirenWail = !this.sirenWail;
+      this.applySirenMode(now);
+    }
     const speedRatio = Math.max(0, Math.min(1.2, Math.abs(state.speed) / Math.max(1, state.maxSpeed)));
     const throttle = Math.max(0, Math.min(1, state.throttle));
     const engineActive = this.racing ? 1 : 0;
@@ -329,7 +398,7 @@ export class SynthAudio {
 
     const cutoff = 240 + speedRatio * 1500 + throttle * 480;
     this.engineFilter?.frequency.setTargetAtTime(cutoff, now, 0.09);
-    const engineDuck = 1 - this.crowdMix * 0.38;
+    const engineDuck = 1 - this.crowdMix * 0.25;
     const engineLevel =
       engineActive * (0.05 + throttle * 0.075 + speedRatio * 0.032) * engineDuck;
     this.engineGain?.gain.setTargetAtTime(engineLevel, now, 0.08);
