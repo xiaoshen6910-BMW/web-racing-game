@@ -94,9 +94,7 @@ export class RaceStarter {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly textures: THREE.Texture[] = [];
   private readonly basePosition: THREE.Vector3;
-  private readonly retreatDirection: THREE.Vector3;
   private readonly baseYaw: number;
-  private readonly runYaw: number;
 
   private readonly hips = new THREE.Group();
   private readonly spine = new THREE.Group();
@@ -135,17 +133,18 @@ export class RaceStarter {
     this.scene = scene;
     const frame = trackView.path.frameAt(0.004);
     const half = trackView.path.halfWidth;
-    const lateral = half * 0.18;
+    // Stand just inside the striped shoulder on the side opposite the player's
+    // grid slot. The player starts on negative lateral, while the AI grid is
+    // capped at +/-5 m, so this leaves a completely clear launch corridor.
+    const lateral = half - 0.65;
     this.basePosition = frame.position
       .clone()
       .addScaledVector(frame.flatTangent, 6.15)
       .addScaledVector(frame.right, lateral);
     this.basePosition.y += lateral * Math.tan(frame.bank) + 0.02;
-    this.retreatDirection = frame.right.clone().multiplyScalar(-1);
     const face = frame.flatTangent.clone().normalize();
     // Face back down the grid toward the player's chase camera.
     this.baseYaw = Math.atan2(face.x, face.z) + Math.PI;
-    this.runYaw = Math.atan2(this.retreatDirection.x, this.retreatDirection.z);
     this.group.position.copy(this.basePosition);
     this.group.rotation.y = this.baseYaw;
     this.group.visible = false;
@@ -713,66 +712,71 @@ export class RaceStarter {
 
     const since = time - this.goTime;
     const swing = smoothstep(since, 0, 0.3);
-    const run = smoothstep(since, 0.36, 1.45);
+    const recover = smoothstep(since, 0.3, 0.82);
+    const cheer = smoothstep(since, 0.6, 1.05);
+    const stance = 1 - smoothstep(since, 0.06, 0.48);
+    const wave = Math.sin((time - this.goTime) * 8.4);
 
-    // The decisive diagonal flag sweep.
-    this.rightShoulder.rotation.x = THREE.MathUtils.lerp(-2.38, 0.55, swing);
-    this.rightShoulder.rotation.z = THREE.MathUtils.lerp(0.12, -0.3, swing);
-    this.rightElbow.rotation.x = THREE.MathUtils.lerp(-0.25, -0.48, swing);
-    this.rightWrist.rotation.x = THREE.MathUtils.lerp(0.12, -0.15, swing);
-    this.leftShoulder.rotation.x = THREE.MathUtils.lerp(-2.18, 0.4, swing);
-    this.leftShoulder.rotation.z = THREE.MathUtils.lerp(0.28, -0.32, swing);
-    this.leftElbow.rotation.x = THREE.MathUtils.lerp(-0.38, -0.58, swing);
-    this.spine.rotation.x = THREE.MathUtils.lerp(0.09, 0.3, swing);
-    this.spine.rotation.y = -0.22 * swing;
-    this.spine.rotation.z = -0.12 * swing;
-    this.hips.position.y = 0.98 - 0.05 * swing;
-    this.waveFlag(time, 0.24 * (1 - swing) + 0.035);
+    // The decisive diagonal flag sweep, then the flag returns overhead.
+    const rightSwingX = THREE.MathUtils.lerp(-2.38, 0.55, swing);
+    this.rightShoulder.rotation.x = THREE.MathUtils.lerp(rightSwingX, -2.34, recover);
+    this.rightShoulder.rotation.z =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.12, -0.3, swing), 0.1, recover) +
+      wave * 0.025 * cheer;
+    this.rightElbow.rotation.x =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(-0.25, -0.48, swing), -0.24, recover);
+    this.rightWrist.rotation.x =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.12, -0.15, swing), 0.12, recover);
+
+    // The free hand drops out of the two-hand pose and waves the grid away.
+    const leftSwingX = THREE.MathUtils.lerp(-2.18, 0.4, swing);
+    this.leftShoulder.rotation.x =
+      THREE.MathUtils.lerp(leftSwingX, -1.42, recover) + wave * 0.08 * cheer;
+    this.leftShoulder.rotation.z =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.28, -0.32, swing), 0.28, recover) +
+      wave * 0.26 * cheer;
+    this.leftElbow.rotation.x =
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(-0.38, -0.58, swing), -0.72, recover);
+    this.leftElbow.rotation.z = wave * 0.34 * cheer;
+    this.leftWrist.rotation.z = wave * 0.5 * cheer;
+    this.leftWrist.rotation.x = Math.sin((time - this.goTime) * 8.4 + 0.7) * 0.14 * cheer;
+
+    this.spine.rotation.x = THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(0.09, 0.3, swing),
+      0.025,
+      recover,
+    );
+    this.spine.rotation.y = -0.22 * swing * (1 - recover);
+    this.spine.rotation.z = -0.12 * swing * (1 - recover);
+    this.headGroup.rotation.z = Math.sin(time * 3.1) * 0.035 * cheer;
+    this.headGroup.rotation.y = Math.sin(time * 2.2) * 0.045 * cheer;
+
+    // Straighten out of the countdown crouch and stay planted at the shoulder.
+    this.hips.position.y = 0.98 - 0.105 * stance;
+    this.leftHip.rotation.x = -0.22 * stance;
+    this.rightHip.rotation.x = -0.22 * stance;
+    this.leftKnee.rotation.x = 0.46 * stance;
+    this.rightKnee.rotation.x = 0.46 * stance;
+
+    this.waveFlag(time, 0.07 + 0.17 * (1 - recover) + Math.abs(wave) * 0.018 * cheer);
     this.emitTrail(since);
+    this.group.position.copy(this.basePosition);
+    this.group.rotation.y = this.baseYaw;
 
-    if (since > 0.36) {
-      const runTime = since - 0.36;
-      // Stop at the right-side barrier instead of running into the crowd.
-      const distance = Math.min(10.4, runTime * 16.5);
-      this.group.position
-        .copy(this.basePosition)
-        .addScaledVector(this.retreatDirection, distance);
-      this.group.position.y += Math.abs(Math.sin(runTime * 13.5)) * 0.045 * run;
-      this.group.rotation.y = THREE.MathUtils.lerp(
-        this.baseYaw,
-        this.runYaw,
-        smoothstep(since, 0.34, 0.55),
-      );
-      const cycle = runTime * 15;
-      const stride = Math.sin(cycle) * run;
-      this.leftHip.rotation.x = stride * 0.6;
-      this.rightHip.rotation.x = -stride * 0.6;
-      this.leftKnee.rotation.x = 0.18 + Math.max(0, -stride) * 0.85;
-      this.rightKnee.rotation.x = 0.18 + Math.max(0, stride) * 0.85;
-      this.leftShoulder.rotation.x = -stride * 0.35;
-      this.leftShoulder.rotation.z = -0.2;
-      this.leftElbow.rotation.x = -0.35;
-      this.rightShoulder.rotation.x = stride * 0.25 + 0.2;
-      this.rightShoulder.rotation.z = -0.18;
-      this.spine.rotation.x = 0.18 + Math.abs(stride) * 0.03;
-      this.spine.rotation.y = 0;
-      this.spine.rotation.z = stride * 0.035;
-
-      const fadeStart = 0.98;
-      if (since > fadeStart) {
-        this.fade = Math.max(0, 1 - (since - fadeStart) / 0.95);
-        for (let i = 0; i < this.materials.length; i++) {
-          this.materials[i]!.opacity = this.materialBaseOpacity[i]! * this.fade;
-        }
-        this.trailMaterial.opacity = Math.max(0, this.trailMaterial.opacity - dt * 3);
-        if (this.fade <= 0) {
-          this.finished = true;
-          this.active = false;
-          this.group.visible = false;
-          this.trail.visible = false;
-        }
+    // Hold the cheer while the pack clears the line, then dissolve in place.
+    if (since > 1.5) {
+      this.fade = Math.max(0, 1 - (since - 1.5) / 0.8);
+      for (let i = 0; i < this.materials.length; i++) {
+        this.materials[i]!.opacity = this.materialBaseOpacity[i]! * this.fade;
       }
-    } else if (since > 0.5) {
+      this.trailMaterial.opacity = Math.max(0, this.trailMaterial.opacity - dt * 3);
+      if (this.fade <= 0) {
+        this.finished = true;
+        this.active = false;
+        this.group.visible = false;
+        this.trail.visible = false;
+      }
+    } else if (since > 0.85) {
       this.trailMaterial.opacity = Math.max(0, this.trailMaterial.opacity - dt * 4);
     }
   }
