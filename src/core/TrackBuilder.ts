@@ -1113,7 +1113,7 @@ export class TrackView {
   private crowdBodies: THREE.InstancedMesh | null = null;
   private crowdHeads: THREE.InstancedMesh | null = null;
   private crowdSticks: THREE.InstancedMesh | null = null;
-  private crowdConfetti: THREE.Points | null = null;
+  private crowdRibbons: THREE.InstancedMesh | null = null;
   private crowdLevel = 0;
   private crowdProximity = 0;
   private crowdLastTime = 0;
@@ -1122,9 +1122,13 @@ export class TrackView {
   private readonly confettiVelocities = new Float32Array(300 * 3);
   private readonly confettiLives = new Float32Array(300);
   private readonly confettiColors = new Float32Array(300 * 3);
+  private readonly ribbonRotation = new Float32Array(300 * 3);
+  private readonly ribbonSpin = new Float32Array(300 * 3);
+  private readonly ribbonScale = new Float32Array(300 * 3);
   private confettiCursor = 0;
   private confettiTimer = 0;
   private readonly crowdDummy = new THREE.Object3D();
+  private readonly ribbonDummy = new THREE.Object3D();
   private daylightKerbs: THREE.Mesh[] = [];
   private neonKerbs: THREE.Mesh[] = [];
   private edgeLineMaterial: THREE.MeshBasicMaterial | null = null;
@@ -3162,6 +3166,8 @@ export class TrackView {
     const bodyMaterial = this.adoptMaterial(
       new THREE.MeshStandardMaterial({
         color: '#ffffff',
+        emissive: '#121a24',
+        emissiveIntensity: 0.3,
         roughness: 0.78,
         metalness: 0.04,
       }),
@@ -3211,7 +3217,9 @@ export class TrackView {
     const skinColor = new THREE.Color();
     const stickColor = new THREE.Color();
     const skinTones = ['#e7b18e', '#d99a73', '#c6825c', '#f0c5a5'];
-    const stickColors = ['#00f0ff', '#ff2a85', '#ffd166', '#7cffb2', '#b06bff'];
+    const darkClothes = ['#141a24', '#1d2430', '#252d3b', '#303746', '#3a404c'];
+    const lightClothes = ['#ded9cd', '#ece7db', '#c4cad2', '#d5cfc1', '#b8c0ca'];
+    const stickColors = ['#f8f3e4', '#ffd36a'];
     let tierIndex = 0;
     let roofIndex = 0;
     let supportIndex = 0;
@@ -3273,7 +3281,8 @@ export class TrackView {
           dummy.scale.set(0.34, 0.5, 0.29);
           dummy.updateMatrix();
           bodies.setMatrixAt(bodyIndex, dummy.matrix);
-          bodyColor.setHSL(rand(), 0.58, 0.38 + rand() * 0.26);
+          const wardrobe = standIndex % 4 === 0 ? lightClothes : darkClothes;
+          bodyColor.set(wardrobe[Math.floor(rand() * wardrobe.length)]!);
           bodies.setColorAt(bodyIndex++, bodyColor);
 
           dummy.position.copy(headBase);
@@ -3286,7 +3295,7 @@ export class TrackView {
 
           dummy.position.copy(stickBase);
           dummy.rotation.set(0, stand.yaw, 0.08);
-          dummy.scale.set(0.035, 0.38, 0.035);
+          dummy.scale.set(0.045, 0.46, 0.045);
           dummy.updateMatrix();
           sticks.setMatrixAt(stickIndex, dummy.matrix);
           stickColor.set(stickColors[Math.floor(rand() * stickColors.length)]!);
@@ -3341,29 +3350,36 @@ export class TrackView {
     this.group.add(tiers, roofs, supports, foundations, bodies, heads, sticks);
 
     this.confettiPositions.fill(9999);
-    const confettiGeometry = new THREE.BufferGeometry();
-    const confettiPositionAttribute = new THREE.BufferAttribute(this.confettiPositions, 3);
-    confettiPositionAttribute.setUsage(THREE.DynamicDrawUsage);
-    confettiGeometry.setAttribute('position', confettiPositionAttribute);
-    const confettiColorAttribute = new THREE.BufferAttribute(this.confettiColors, 3);
-    confettiColorAttribute.setUsage(THREE.DynamicDrawUsage);
-    confettiGeometry.setAttribute('color', confettiColorAttribute);
-    const confettiMaterial = this.adoptMaterial(
-      new THREE.PointsMaterial({
-        size: 0.2,
-        vertexColors: true,
+    const ribbonGeometry = new THREE.PlaneGeometry(1.25, 0.11);
+    const ribbonMaterial = this.adoptMaterial(
+      new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.86,
         depthWrite: false,
-        sizeAttenuation: true,
         toneMapped: false,
       }),
     );
-    this.crowdConfetti = new THREE.Points(confettiGeometry, confettiMaterial);
-    this.crowdConfetti.name = 'grandstand-confetti';
-    this.crowdConfetti.frustumCulled = false;
-    this.crowdConfetti.renderOrder = 3;
-    this.group.add(this.crowdConfetti);
+    const ribbons = new THREE.InstancedMesh(ribbonGeometry, ribbonMaterial, 300);
+    ribbons.name = 'grandstand-ribbons';
+    ribbons.frustumCulled = false;
+    ribbons.renderOrder = 3;
+    ribbons.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const hidden = new THREE.Object3D();
+    hidden.scale.set(0.0001, 0.0001, 0.0001);
+    hidden.updateMatrix();
+    const white = new THREE.Color('#f8f3e4');
+    const goldRibbon = new THREE.Color('#ffd36a');
+    for (let i = 0; i < 300; i++) {
+      ribbons.setMatrixAt(i, hidden.matrix);
+      ribbons.setColorAt(i, i % 3 === 0 ? goldRibbon : white);
+    }
+    ribbons.instanceMatrix.needsUpdate = true;
+    if (ribbons.instanceColor) ribbons.instanceColor.needsUpdate = true;
+    this.crowdRibbons = ribbons;
+    ribbons.visible = false;
+    this.group.add(ribbons);
   }
 
   get crowdIntensity(): number {
@@ -3391,10 +3407,13 @@ export class TrackView {
     }
     this.confettiLives.fill(0);
     this.confettiPositions.fill(9999);
-    if (this.crowdConfetti) {
-      const geometry = this.crowdConfetti.geometry;
-      geometry.getAttribute('position').needsUpdate = true;
-      geometry.setDrawRange(0, 0);
+    if (this.crowdRibbons) {
+      const hidden = new THREE.Object3D();
+      hidden.scale.set(0.0001, 0.0001, 0.0001);
+      hidden.updateMatrix();
+      for (let i = 0; i < 300; i++) this.crowdRibbons.setMatrixAt(i, hidden.matrix);
+      this.crowdRibbons.instanceMatrix.needsUpdate = true;
+      this.crowdRibbons.visible = false;
     }
   }
 
@@ -3430,9 +3449,9 @@ export class TrackView {
       let target = 0;
       if (focus) {
         const distance = Math.hypot(focus.x - center.x, focus.z - center.z);
-        if (distance < 50) {
-          target = 1 - distance / 50;
-          proximity = Math.max(proximity, 1 - distance / 50);
+        if (distance < 60) {
+          target = 1 - distance / 60;
+          proximity = Math.max(proximity, 1 - distance / 60);
         }
       }
       if (celebration) {
@@ -3478,7 +3497,7 @@ export class TrackView {
         fan.yaw,
         0.08 + Math.sin(time * 9 + fan.phase) * 0.82 * excitement,
       );
-      this.crowdDummy.scale.set(0.035, 0.38, 0.035);
+      this.crowdDummy.scale.set(0.045, 0.46, 0.045);
       this.crowdDummy.updateMatrix();
       sticks.setMatrixAt(i, this.crowdDummy.matrix);
     }
@@ -3492,60 +3511,97 @@ export class TrackView {
       for (let i = 0; i < this.grandstandExcitement.length; i++) {
         const excitement = this.grandstandExcitement[i] ?? 0;
         if (excitement <= 0.28) continue;
-        this.spawnConfetti(i, celebration ? 2 : 1);
+        this.spawnRibbons(i, celebration ? 3 : 1);
       }
     }
-    this.updateConfetti(dt);
+    this.updateRibbons(dt);
   }
 
-  private spawnConfetti(standIndex: number, amount: number): void {
-    if (!this.crowdConfetti) return;
+  private spawnRibbons(standIndex: number, amount: number): void {
+    if (!this.crowdRibbons) return;
+    this.crowdRibbons.visible = true;
     const center = this.grandstandCenters[standIndex];
     const yaw = this.grandstandYaws[standIndex] ?? 0;
     if (!center) return;
     const tangent = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
     const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-    const colors = ['#ff2a85', '#00e5ff', '#ffcf5a', '#b06bff', '#f8fbff'];
+    const white = new THREE.Color('#f8f3e4');
+    const gold = new THREE.Color('#ffd36a');
     for (let k = 0; k < amount; k++) {
       const slot = this.confettiCursor++ % 300;
       const position = center
         .clone()
         .addScaledVector(tangent, (Math.random() - 0.5) * 21)
         .addScaledVector(right, (Math.random() - 0.5) * 2.4);
-      position.y += 4.15;
+      position.y += 3.9 + Math.random() * 1.2;
       this.confettiPositions[slot * 3] = position.x;
       this.confettiPositions[slot * 3 + 1] = position.y;
       this.confettiPositions[slot * 3 + 2] = position.z;
-      this.confettiVelocities[slot * 3] = (Math.random() - 0.5) * 3.8;
-      this.confettiVelocities[slot * 3 + 1] = 1.8 + Math.random() * 3.8;
-      this.confettiVelocities[slot * 3 + 2] = (Math.random() - 0.5) * 3.8;
-      this.confettiLives[slot] = 1.4 + Math.random() * 1.5;
-      const color = new THREE.Color(colors[Math.floor(Math.random() * colors.length)]!);
+      this.confettiVelocities[slot * 3] = (Math.random() - 0.5) * 0.5;
+      this.confettiVelocities[slot * 3 + 1] = -0.42 - Math.random() * 0.34;
+      this.confettiVelocities[slot * 3 + 2] = (Math.random() - 0.5) * 0.5;
+      this.confettiLives[slot] = 11 + Math.random() * 4.5;
+      const color = Math.random() < 0.28 ? gold : white;
       this.confettiColors[slot * 3] = color.r;
       this.confettiColors[slot * 3 + 1] = color.g;
       this.confettiColors[slot * 3 + 2] = color.b;
+      this.ribbonRotation[slot * 3] = Math.random() * Math.PI;
+      this.ribbonRotation[slot * 3 + 1] = Math.random() * Math.PI;
+      this.ribbonRotation[slot * 3 + 2] = Math.random() * Math.PI;
+      this.ribbonSpin[slot * 3] = (Math.random() - 0.5) * 0.8;
+      this.ribbonSpin[slot * 3 + 1] = (Math.random() - 0.5) * 0.7;
+      this.ribbonSpin[slot * 3 + 2] = (Math.random() - 0.5) * 0.55;
+      this.ribbonScale[slot * 3] = 0.7 + Math.random() * 0.9;
+      this.ribbonScale[slot * 3 + 1] = 0.7 + Math.random() * 0.9;
+      this.ribbonScale[slot * 3 + 2] = 1;
+      this.crowdRibbons.setColorAt(slot, color);
     }
-    const geometry = this.crowdConfetti.geometry;
-    geometry.getAttribute('position').needsUpdate = true;
-    geometry.getAttribute('color').needsUpdate = true;
-    geometry.setDrawRange(0, 300);
+    if (this.crowdRibbons.instanceColor) this.crowdRibbons.instanceColor.needsUpdate = true;
   }
 
-  private updateConfetti(dt: number): void {
-    if (!this.crowdConfetti) return;
+  private updateRibbons(dt: number): void {
+    const ribbons = this.crowdRibbons;
+    if (!ribbons) return;
+    let hasActive = false;
     for (let i = 0; i < 300; i++) {
       if (this.confettiLives[i]! <= 0) continue;
+      hasActive = true;
       this.confettiLives[i] = Math.max(0, this.confettiLives[i]! - dt);
       if (this.confettiLives[i]! <= 0) {
-        this.confettiPositions[i * 3 + 1] = 9999;
+        this.ribbonDummy.position.set(0, 9999, 0);
+        this.ribbonDummy.scale.set(0.0001, 0.0001, 0.0001);
+        this.ribbonDummy.updateMatrix();
+        ribbons.setMatrixAt(i, this.ribbonDummy.matrix);
         continue;
       }
-      this.confettiVelocities[i * 3 + 1] -= 7.4 * dt;
-      this.confettiPositions[i * 3] += this.confettiVelocities[i * 3]! * dt;
+      const phase = this.ribbonRotation[i * 3 + 1]!;
+      this.confettiPositions[i * 3] +=
+        (this.confettiVelocities[i * 3]! + Math.sin(phase + this.crowdLastTime * 0.8) * 0.16) * dt;
       this.confettiPositions[i * 3 + 1] += this.confettiVelocities[i * 3 + 1]! * dt;
       this.confettiPositions[i * 3 + 2] += this.confettiVelocities[i * 3 + 2]! * dt;
+      for (let axis = 0; axis < 3; axis++) {
+        this.ribbonRotation[i * 3 + axis]! += this.ribbonSpin[i * 3 + axis]! * dt;
+      }
+      this.ribbonDummy.position.set(
+        this.confettiPositions[i * 3]!,
+        this.confettiPositions[i * 3 + 1]!,
+        this.confettiPositions[i * 3 + 2]!,
+      );
+      this.ribbonDummy.rotation.set(
+        this.ribbonRotation[i * 3]!,
+        this.ribbonRotation[i * 3 + 1]!,
+        this.ribbonRotation[i * 3 + 2]!,
+      );
+      this.ribbonDummy.scale.set(
+        this.ribbonScale[i * 3]!,
+        this.ribbonScale[i * 3 + 1]!,
+        1,
+      );
+      this.ribbonDummy.updateMatrix();
+      ribbons.setMatrixAt(i, this.ribbonDummy.matrix);
     }
-    this.crowdConfetti.geometry.getAttribute('position').needsUpdate = true;
+    if (hasActive) ribbons.instanceMatrix.needsUpdate = true;
+    else ribbons.visible = false;
   }
 
   private buildAdGantries(): void {

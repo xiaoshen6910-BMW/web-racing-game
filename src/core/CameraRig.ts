@@ -67,8 +67,16 @@ export class CameraRig {
   /** Blend a side-front camera during the grid-girl countdown ceremony. */
   setLaunchCeremony(weight: number, focus?: THREE.Vector3): void {
     this.launchTarget = THREE.MathUtils.clamp(weight, 0, 1);
-    if (focus) this.ceremonyFocus = focus.clone();
-    else if (this.launchTarget <= 0) this.ceremonyFocus = null;
+    if (focus) {
+      this.ceremonyFocus = focus.clone();
+      // Snap into the framing on the first countdown frame so the flag girl is
+      // never stuck off-screen while the chase camera is still easing in.
+      if (this.launchTarget > 0 && this.launchWeight < 0.15) {
+        this.launchWeight = this.launchTarget;
+      }
+    } else if (this.launchTarget <= 0) {
+      this.ceremonyFocus = null;
+    }
   }
 
   get modeLabel(): string {
@@ -219,16 +227,16 @@ export class CameraRig {
     let lookY = this.lookTarget.y;
     let lookZ = this.lookTarget.z;
     if (launch > 0.001 && this.ceremonyFocus) {
-      const outward = new THREE.Vector3(
-        this.ceremonyFocus.x - carPosition.x,
-        0,
-        this.ceremonyFocus.z - carPosition.z,
-      );
-      if (outward.lengthSq() > 0.001) outward.normalize();
-      const ceremonyPos = this.ceremonyFocus.clone().addScaledVector(outward, 7.2);
-      ceremonyPos.y = carPosition.y + 2.8;
+      // Stay on the track, just a little closer and to the side of the normal
+      // chase rig. This keeps the car in frame and lets the grid girl read from
+      // the standard gameplay view without a cutaway.
+      const ceremonyPos = carPosition
+        .clone()
+        .addScaledVector(forward, -4.9)
+        .addScaledVector(right, 1.15);
+      ceremonyPos.y = carPosition.y + 2.05;
       const ceremonyLook = this.ceremonyFocus.clone();
-      ceremonyLook.y = carPosition.y + 1.05;
+      ceremonyLook.y -= 0.06;
       cameraX = THREE.MathUtils.lerp(cameraX, ceremonyPos.x, launch);
       cameraY = THREE.MathUtils.lerp(cameraY, ceremonyPos.y, launch);
       cameraZ = THREE.MathUtils.lerp(cameraZ, ceremonyPos.z, launch);
@@ -241,7 +249,7 @@ export class CameraRig {
     this.camera.lookAt(lookX, lookY, lookZ);
 
     const targetFov =
-      this.baseFov + speedRatio * 11 + (state.nitroActive ? 9 : state.boosting ? 5 : 0);
+      this.baseFov - launch * 4 + speedRatio * 11 + (state.nitroActive ? 9 : state.boosting ? 5 : 0);
     this.fov = THREE.MathUtils.clamp(damp(this.fov, targetFov, 3.2, dt), 40, 110);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;

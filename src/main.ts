@@ -209,6 +209,7 @@ class GameApp {
   private readonly photoCaptureBtn = mustGet<HTMLButtonElement>('photo-capture');
   private readonly photoExitBtn = mustGet<HTMLButtonElement>('photo-exit');
   private readonly finishCinematicEl = mustGet('finish-cinematic');
+  private readonly victoryBannerEl = mustGet('victory-banner');
   private readonly champNextBtn = mustGet<HTMLButtonElement>('btn-champ-next');
 
   private hud!: HudManager;
@@ -1679,6 +1680,7 @@ class GameApp {
     this.hud.hidePause();
     this.closeGarage();
     this.clearResultsTimer();
+    this.victoryBannerEl.classList.add('is-hidden');
     this.disposeRaceStarter();
     this.victoryCelebrated = false;
     this.celebration.reset();
@@ -1781,10 +1783,15 @@ class GameApp {
     if (victory && !this.victoryCelebrated) {
       this.victoryCelebrated = true;
       this.trackView.triggerCrowdCelebration();
-      this.celebration.trigger(this.trackView.getCelebrationPoints());
+      this.celebration.trigger(
+        this.trackView.getCelebrationPoints(),
+        this.physics.position.clone(),
+      );
+      this.victoryBannerEl.classList.remove('is-hidden');
       this.audio.playVictoryCelebration();
     } else if (!victory) {
       this.celebration.reset();
+      this.victoryBannerEl.classList.add('is-hidden');
     }
 
     const stats = this.race?.getDailyStats();
@@ -1812,15 +1819,18 @@ class GameApp {
     this.clearResultsTimer();
     this.finishCinematic = true;
     this.finishCinematicStart = this.elapsed;
-    this.finishCinematicEl.classList.remove('is-hidden');
+    // On a win the gold banner owns the screen; the slow-motion caption is
+    // reserved for non-victory finishes.
+    this.finishCinematicEl.classList.toggle('is-hidden', victory);
     this.hud.hide();
     this.resultsTimer = window.setTimeout(() => {
       this.resultsTimer = null;
       this.finishCinematic = false;
       this.finishCinematicEl.classList.add('is-hidden');
+      this.victoryBannerEl.classList.add('is-hidden');
       this.hud.showResults(result, result.isNewBestLap);
       this.refreshDailyBadge();
-    }, victory ? 2800 : 1900);
+    }, victory ? 3500 : 1900);
   }
 
   private isVictoryResult(result: RaceResult): boolean {
@@ -1856,6 +1866,7 @@ class GameApp {
     this.celebration.reset();
     this.trackView.resetCrowdCelebration();
     this.clearResultsTimer();
+    this.victoryBannerEl.classList.add('is-hidden');
     this.closeGarage();
     this.hud.hide();
     this.hud.hideResults();
@@ -1996,13 +2007,13 @@ class GameApp {
     if (this.finishCinematic) {
       const carPos = this.physics.position;
       const t = (this.elapsed - this.finishCinematicStart) * 0.55;
-      const radius = 7.5;
+      const radius = 7.2;
       this.cameraRig.camera.position.set(
         carPos.x + Math.cos(t) * radius,
-        carPos.y + 2.4 + Math.sin(t * 0.7) * 0.35,
+        carPos.y + 2.0 + Math.sin(t * 0.7) * 0.3,
         carPos.z + Math.sin(t) * radius,
       );
-      this.cameraRig.camera.lookAt(carPos.x, carPos.y + 0.75, carPos.z);
+      this.cameraRig.camera.lookAt(carPos.x, carPos.y + 2.15, carPos.z);
       return;
     }
     if (this.state === 'MENU') {

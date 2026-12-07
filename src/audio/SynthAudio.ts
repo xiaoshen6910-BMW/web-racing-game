@@ -34,7 +34,12 @@ export class SynthAudio {
   private sirenGain: GainNode | null = null;
   private sirenActive = false;
   private crowdGain: GainNode | null = null;
-  private crowdFilter: BiquadFilterNode | null = null;
+  private crowdSwellGain: GainNode | null = null;
+  private readonly crowdFormants: BiquadFilterNode[] = [];
+  private readonly crowdFormantGains: GainNode[] = [];
+  private crowdMix = 0;
+  private crowdSwellTarget = 0.8;
+  private crowdSwellNext = 0;
   private noiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
   private started = false;
@@ -231,36 +236,74 @@ export class SynthAudio {
     sirenLfo.start();
     this.sirenGain = sirenGain;
 
-    // Proximity-driven stadium crowd: pink noise through a movable band-pass.
-    const crowdFilter = context.createBiquadFilter();
-    crowdFilter.type = 'bandpass';
-    crowdFilter.frequency.value = 620;
-    crowdFilter.Q.value = 0.9;
+    // Three stacked vocal formants turn pink noise into a packed grandstand.
+    // 450 Hz / 950 Hz / 2400 Hz approximate an open, cheering "ah" vowel.
     const crowdGain = context.createGain();
     crowdGain.gain.value = 0;
-    crowdFilter.connect(crowdGain);
+    const crowdSwellGain = context.createGain();
+    crowdSwellGain.gain.value = 0.8;
+    crowdSwellGain.connect(crowdGain);
     crowdGain.connect(master);
     const crowdNoise = context.createBufferSource();
     crowdNoise.buffer = pink;
     crowdNoise.loop = true;
-    crowdNoise.connect(crowdFilter);
+    const formants: Array<[number, number, number]> = [
+      [450, 5.2, 0.075],
+      [950, 6.2, 0.052],
+      [2400, 7.6, 0.032],
+    ];
+    for (const [frequency, q, gainValue] of formants) {
+      const filter = context.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = frequency;
+      filter.Q.value = q;
+      const formantGain = context.createGain();
+      formantGain.gain.value = gainValue;
+      crowdNoise.connect(filter);
+      filter.connect(formantGain);
+      formantGain.connect(crowdSwellGain);
+      this.crowdFormants.push(filter);
+      this.crowdFormantGains.push(formantGain);
+    }
     crowdNoise.start();
-    this.crowdFilter = crowdFilter;
+    this.crowdSwellGain = crowdSwellGain;
     this.crowdGain = crowdGain;
   }
 
   setCrowd(intensity: number, proximity: number): void {
     const context = this.context;
-    if (!context || !this.crowdGain || !this.crowdFilter) return;
-    const level =
-      clamp01(intensity) * (0.018 + clamp01(proximity) * 0.085);
+    if (!context || !this.crowdGain || !this.crowdSwellGain) return;
+    const near = clamp01(proximity);
+    const strength = clamp01(intensity);
+    this.crowdMix = strength * near;
     const now = context.currentTime;
-    this.crowdGain.gain.setTargetAtTime(level, now, 0.22);
-    this.crowdFilter.frequency.setTargetAtTime(
-      440 + clamp01(proximity) * 1750,
+    // A 60 m proximity boost with a softer falloff than a plain linear ramp.
+    const level = strength * (0.018 + Math.pow(near, 0.72) * 0.165);
+    this.crowdGain.gain.setTargetAtTime(level, now, 0.18);
+    // Random crowd swells re-target every 0.6-1.7 s.
+    if (now > this.crowdSwellNext) {
+      this.crowdSwellNext = now + 0.6 + Math.random() * 1.1;
+      this.crowdSwellTarget = 0.58 + Math.random() * 0.58;
+    }
+    this.crowdSwellGain.gain.setTargetAtTime(
+      this.crowdSwellTarget,
       now,
-      0.28,
+      0.32,
     );
+    const presence = 0.82 + near * 0.55;
+    for (let i = 0; i < this.crowdFormants.length; i++) {
+      const base = [0.075, 0.052, 0.032][i] ?? 0.04;
+      this.crowdFormantGains[i]?.gain.setTargetAtTime(
+        base * presence * (0.9 + strength * 0.25),
+        now,
+        0.3,
+      );
+      this.crowdFormants[i]?.Q.setTargetAtTime(
+        [5.2, 6.2, 7.6][i] ?? 5,
+        now,
+        0.5,
+      );
+    }
   }
 
   setSiren(active: boolean): void {
@@ -286,7 +329,9 @@ export class SynthAudio {
 
     const cutoff = 240 + speedRatio * 1500 + throttle * 480;
     this.engineFilter?.frequency.setTargetAtTime(cutoff, now, 0.09);
-    const engineLevel = engineActive * (0.05 + throttle * 0.075 + speedRatio * 0.032);
+    const engineDuck = 1 - this.crowdMix * 0.38;
+    const engineLevel =
+      engineActive * (0.05 + throttle * 0.075 + speedRatio * 0.032) * engineDuck;
     this.engineGain?.gain.setTargetAtTime(engineLevel, now, 0.08);
 
     const drift = Math.max(0, Math.min(1, state.driftIntensity));
@@ -444,61 +489,167 @@ export class SynthAudio {
     const context = this.context;
     if (!context || !this.master || !this.started || !this.pinkNoiseBuffer) return;
     const now = context.currentTime;
+    const endTime = now + 3.55;
 
-    const crowd = context.createBufferSource();
-    crowd.buffer = this.pinkNoiseBuffer;
-    crowd.loop = true;
-    const crowdFilter = context.createBiquadFilter();
-    crowdFilter.type = 'bandpass';
-    crowdFilter.frequency.value = 980;
-    crowdFilter.Q.value = 0.55;
-    const crowdGain = context.createGain();
-    crowdGain.gain.setValueAtTime(0.0001, now);
-    crowdGain.gain.linearRampToValueAtTime(0.17, now + 0.12);
-    crowdGain.gain.linearRampToValueAtTime(0.14, now + 1.7);
-    crowdGain.gain.exponentialRampToValueAtTime(0.0001, now + 3.15);
-    crowd.connect(crowdFilter);
-    crowdFilter.connect(crowdGain);
-    crowdGain.connect(this.master);
-    crowd.start(now);
-    crowd.stop(now + 3.25);
+    // The stadium erupts: 3-band formant noise with an organic swell LFO.
+    const roarSource = context.createBufferSource();
+    roarSource.buffer = this.pinkNoiseBuffer;
+    roarSource.loop = true;
+    const roarBus = context.createGain();
+    roarBus.gain.setValueAtTime(0.0001, now);
+    roarBus.gain.linearRampToValueAtTime(0.24, now + 0.1);
+    roarBus.gain.linearRampToValueAtTime(0.18, now + 1.6);
+    roarBus.gain.linearRampToValueAtTime(0.21, now + 2.4);
+    roarBus.gain.exponentialRampToValueAtTime(0.0001, endTime);
+    for (const [frequency, q, gainValue] of [
+      [450, 5.6, 0.5],
+      [950, 6.4, 0.36],
+      [2400, 7.8, 0.22],
+    ] as const) {
+      const filter = context.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = frequency;
+      filter.Q.value = q;
+      const band = context.createGain();
+      band.gain.value = gainValue;
+      roarSource.connect(filter);
+      filter.connect(band);
+      band.connect(roarBus);
+    }
+    const roarLfo = context.createOscillator();
+    roarLfo.type = 'sine';
+    roarLfo.frequency.value = 0.55;
+    const roarLfoDepth = context.createGain();
+    roarLfoDepth.gain.value = 0.045;
+    roarLfo.connect(roarLfoDepth);
+    roarLfoDepth.connect(roarBus.gain);
+    roarBus.connect(this.master);
+    roarSource.start(now);
+    roarSource.stop(endTime + 0.05);
+    roarLfo.start(now);
+    roarLfo.stop(endTime + 0.05);
 
+    // Three firework waves: sub boom plus a low debris tail.
+    const boom = (start: number, strength: number): void => {
+      if (start >= endTime) return;
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(68, start);
+      osc.frequency.exponentialRampToValueAtTime(29, start + 0.34);
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.24 * strength, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.48);
+      osc.connect(gain);
+      gain.connect(this.master!);
+      osc.start(start);
+      osc.stop(start + 0.5);
+
+      const noise = context.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const filter = context.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(520, start);
+      filter.frequency.exponentialRampToValueAtTime(160, start + 0.55);
+      const noiseGain = context.createGain();
+      noiseGain.gain.setValueAtTime(0.0001, start);
+      noiseGain.gain.exponentialRampToValueAtTime(0.09 * strength, start + 0.015);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, start + 0.62);
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(this.master!);
+      noise.start(start);
+      noise.stop(start + 0.66);
+    };
+    for (const [offset, strength] of [
+      [0.16, 1.0],
+      [0.58, 0.7],
+      [0.92, 0.95],
+      [1.38, 0.68],
+      [1.76, 1.0],
+      [2.22, 0.72],
+      [2.58, 0.94],
+    ] as const) {
+      boom(now + offset, strength);
+    }
+
+    // Triumphant brass fanfare with a broad, bright filter sweep.
     const fanfareFilter = context.createBiquadFilter();
     fanfareFilter.type = 'lowpass';
-    fanfareFilter.frequency.setValueAtTime(1800, now);
-    fanfareFilter.frequency.linearRampToValueAtTime(4800, now + 0.4);
-    fanfareFilter.Q.value = 0.8;
+    fanfareFilter.frequency.setValueAtTime(1900, now);
+    fanfareFilter.frequency.linearRampToValueAtTime(5200, now + 0.55);
+    fanfareFilter.frequency.setValueAtTime(5200, now + 1.5);
+    fanfareFilter.frequency.linearRampToValueAtTime(3000, now + 3.4);
+    fanfareFilter.Q.value = 0.9;
     fanfareFilter.connect(this.master);
 
-    const playNote = (
+    const brass = (
       frequency: number,
       start: number,
       duration: number,
       peak: number,
-      type: OscillatorType,
     ): void => {
-      const osc = context.createOscillator();
-      osc.type = type;
-      osc.frequency.value = frequency;
-      const gain = context.createGain();
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(peak, start + 0.035);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-      osc.connect(gain);
-      gain.connect(fanfareFilter);
-      osc.start(start);
-      osc.stop(start + duration + 0.03);
+      for (const detune of [-7, 7]) {
+        const osc = context.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.value = frequency;
+        osc.detune.value = detune;
+        const gain = context.createGain();
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(peak, start + 0.035);
+        gain.gain.setValueAtTime(peak, start + duration * 0.54);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+        osc.connect(gain);
+        gain.connect(fanfareFilter);
+        osc.start(start);
+        osc.stop(start + duration + 0.03);
+      }
+      const sub = context.createOscillator();
+      sub.type = 'triangle';
+      sub.frequency.value = frequency * 0.5;
+      const subGain = context.createGain();
+      subGain.gain.setValueAtTime(0.0001, start);
+      subGain.gain.exponentialRampToValueAtTime(peak * 0.65, start + 0.04);
+      subGain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      sub.connect(subGain);
+      subGain.connect(fanfareFilter);
+      sub.start(start);
+      sub.stop(start + duration + 0.03);
     };
 
-    const chord = [261.63, 329.63, 392.0, 523.25];
-    chord.forEach((frequency, index) => {
-      playNote(frequency, now + 0.08 + index * 0.035, 2.45, 0.036, 'triangle');
-    });
-    const arpeggio = [523.25, 659.25, 783.99, 1046.5, 1318.51];
-    arpeggio.forEach((frequency, index) => {
-      playNote(frequency, now + 0.18 + index * 0.12, 1.25, 0.055, 'sawtooth');
-    });
-    playNote(261.63, now + 0.18, 2.6, 0.045, 'sine');
+    const melody: Array<[number, number, number, number]> = [
+      [392.0, 0.02, 0.32, 0.05],
+      [523.25, 0.34, 0.3, 0.058],
+      [659.25, 0.66, 0.32, 0.062],
+      [783.99, 0.98, 0.45, 0.06],
+      [523.25, 1.48, 0.28, 0.052],
+      [659.25, 1.78, 0.28, 0.056],
+      [783.99, 2.08, 0.38, 0.06],
+      [1046.5, 2.46, 0.9, 0.062],
+    ];
+    for (const [frequency, offset, duration, peak] of melody) {
+      brass(frequency, now + offset, duration, peak);
+    }
+    // Sustained harmony beds under the fanfare.
+    for (const [frequency, gainValue] of [
+      [261.63, 0.028],
+      [329.63, 0.024],
+      [392.0, 0.022],
+    ] as const) {
+      brass(frequency, now + 0.02, 3.25, gainValue);
+    }
+    // Final shimmer.
+    const shimmer = context.createOscillator();
+    shimmer.type = 'triangle';
+    shimmer.frequency.value = 2093;
+    const shimmerGain = context.createGain();
+    shimmerGain.gain.setValueAtTime(0.0001, now + 2.45);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.035, now + 2.52);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+    shimmer.connect(shimmerGain);
+    shimmerGain.connect(this.master);
+    shimmer.start(now + 2.45);
+    shimmer.stop(endTime + 0.02);
   }
 
   toggleMute(): boolean {

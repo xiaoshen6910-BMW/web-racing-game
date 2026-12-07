@@ -4990,6 +4990,99 @@ body.weather-storm .menu-screen {
   border-bottom: 2px solid;
 }
 
+.victory-banner {
+  position: absolute;
+  z-index: 12;
+  top: 11.5%;
+  left: 50%;
+  width: min(92vw, 900px);
+  transform: translate(-50%, -18px);
+  padding: 16px 30px 18px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 1;
+  transition: transform 0.55s cubic-bezier(0.2, 0.9, 0.2, 1);
+  background:
+    linear-gradient(105deg, rgba(48, 32, 8, 0.15), rgba(255, 211, 106, 0.2) 32%, rgba(255, 211, 106, 0.08) 70%, rgba(48, 32, 8, 0.2)),
+    linear-gradient(180deg, rgba(7, 8, 12, 0.62), rgba(7, 8, 12, 0.28));
+  border-top: 1px solid rgba(255, 224, 150, 0.82);
+  border-bottom: 1px solid rgba(255, 211, 106, 0.5);
+  box-shadow:
+    0 0 38px rgba(255, 190, 70, 0.22),
+    inset 0 0 44px rgba(255, 211, 106, 0.1);
+  clip-path: polygon(2.2% 0, 100% 0, 97.8% 100%, 0 100%);
+}
+
+.victory-banner::before,
+.victory-banner::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, #ffd36a, transparent);
+  opacity: 0.85;
+}
+
+.victory-banner::before {
+  left: 2.2%;
+}
+
+.victory-banner::after {
+  right: 2.2%;
+}
+
+.victory-banner.is-hidden {
+  transform: translate(-50%, -18px);
+}
+
+.victory-banner:not(.is-hidden) {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.victory-banner-kicker {
+  font-family: var(--font-mono);
+  font-size: clamp(9px, 0.9vw, 12px);
+  font-weight: 700;
+  letter-spacing: 0.36em;
+  color: rgba(255, 225, 158, 0.82);
+}
+
+.victory-banner-title {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: clamp(30px, 4.6vw, 62px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.045em;
+  color: #ffe6a2;
+  text-shadow:
+    0 0 12px rgba(255, 211, 106, 0.8),
+    0 0 44px rgba(255, 174, 46, 0.5);
+}
+
+.victory-banner-title i {
+  font-style: normal;
+  color: rgba(255, 229, 163, 0.48);
+  padding: 0 0.14em;
+}
+
+.victory-banner-sub {
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: clamp(9px, 0.95vw, 12px);
+  letter-spacing: 0.28em;
+  color: rgba(255, 234, 182, 0.62);
+}
+
+@media (max-width: 760px) {
+  .victory-banner {
+    top: 8%;
+    padding: 11px 18px 12px;
+  }
+}
+
 .finish-cinematic {
   position: absolute;
   inset: 0;
