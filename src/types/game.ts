@@ -5,7 +5,9 @@ export type GameMode =
   | 'ELIMINATION'
   | 'DRIFT_ATTACK'
   | 'HOT_PURSUIT'
-  | 'CHAMPIONSHIP';
+  | 'CHAMPIONSHIP'
+  | 'SPLIT_SCREEN'
+  | 'ONLINE_1V1';
 export type WeatherType =
   | 'DAYLIGHT_CLEAR'
   | 'SUNSET_CLEAR'

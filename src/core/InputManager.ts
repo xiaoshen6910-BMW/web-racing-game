@@ -36,7 +36,8 @@ export class InputManager {
       event.code === 'ArrowDown' ||
       event.code === 'ArrowLeft' ||
       event.code === 'ArrowRight' ||
-      event.code === 'Space'
+      event.code === 'Space' ||
+      event.code === 'Slash'
     ) {
       event.preventDefault();
     }
@@ -113,6 +114,43 @@ export class InputManager {
     if (this.pressedControls.has('left')) steer += 1;
     if (this.pressedControls.has('right')) steer -= 1;
     return Math.max(-1, Math.min(1, steer));
+  }
+
+  /** Isolated controls for local split-screen. */
+  getDriveInputFor(player: 1 | 2, separated = true): DriveInput {
+    if (!separated) return this.driveInput;
+    if (player === 1) {
+      let throttle = 0;
+      if (this.keys.has('KeyW')) throttle += 1;
+      if (this.keys.has('KeyS')) throttle -= 1;
+      let steer = 0;
+      if (this.keys.has('KeyA')) steer += 1;
+      if (this.keys.has('KeyD')) steer -= 1;
+      if (this.isTouchDevice && throttle === 0 && !this.pressedControls.has('brake')) {
+        throttle = 1;
+      }
+      if (this.pressedControls.has('brake')) throttle = -1;
+      if (this.pressedControls.has('left')) steer += 1;
+      if (this.pressedControls.has('right')) steer -= 1;
+      return {
+        throttle: Math.max(-1, Math.min(1, throttle)),
+        steer: Math.max(-1, Math.min(1, steer)),
+        drift: this.keys.has('Space') || this.pressedControls.has('drift'),
+        nitro: this.keys.has('ShiftLeft') || this.pressedControls.has('nitro'),
+      };
+    }
+    let throttle = 0;
+    if (this.keys.has('ArrowUp')) throttle += 1;
+    if (this.keys.has('ArrowDown')) throttle -= 1;
+    let steer = 0;
+    if (this.keys.has('ArrowLeft')) steer += 1;
+    if (this.keys.has('ArrowRight')) steer -= 1;
+    return {
+      throttle: Math.max(-1, Math.min(1, throttle)),
+      steer: Math.max(-1, Math.min(1, steer)),
+      drift: this.keys.has('Enter') || this.keys.has('Slash'),
+      nitro: this.keys.has('ShiftRight'),
+    };
   }
 
   get driveInput(): DriveInput {

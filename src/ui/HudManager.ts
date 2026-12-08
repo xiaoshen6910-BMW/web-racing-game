@@ -144,6 +144,15 @@ export class HudManager {
   private readonly champNextBtn = getEl<HTMLButtonElement>('btn-champ-next');
 
   private readonly pauseScreen = getEl('pause-screen');
+  private readonly splitHud = getEl('split-hud');
+  private readonly splitP1Speed = getEl('split-p1-speed');
+  private readonly splitP1Nitro = getEl('split-p1-nitro');
+  private readonly splitP1Lap = getEl('split-p1-lap');
+  private readonly splitP1Pos = getEl('split-p1-pos');
+  private readonly splitP2Speed = getEl('split-p2-speed');
+  private readonly splitP2Nitro = getEl('split-p2-nitro');
+  private readonly splitP2Lap = getEl('split-p2-lap');
+  private readonly splitP2Pos = getEl('split-p2-pos');
 
   private mode: GameMode = 'TIME_TRIAL';
   private track: TrackConfig;
@@ -181,6 +190,8 @@ export class HudManager {
       DRIFT_ATTACK: '漂移积分王 // DRIFT ATTACK',
       HOT_PURSUIT: '警车通缉令 // HOT PURSUIT',
       CHAMPIONSHIP: '生涯锦标赛 // CHAMPIONSHIP',
+      SPLIT_SCREEN: '同屏双人 // SPLIT SCREEN',
+      ONLINE_1V1: '跨屏联机 // ONLINE 1V1',
     };
     this.modeTagEl.textContent = modeLabels[mode];
     this.lapTotalEl.textContent = String(mode === 'HOT_PURSUIT' ? 3 : trackView.config.laps);
@@ -227,9 +238,33 @@ export class HudManager {
 
   hide(): void {
     this.hud.classList.add('is-hidden');
+    this.splitHud.classList.add('is-hidden');
     this.pauseScreen.classList.add('is-hidden');
     this.touchControls.classList.add('is-hidden');
     this.clearMessage();
+  }
+
+  showSplitHud(): void {
+    this.hud.classList.add('is-hidden');
+    this.splitHud.classList.remove('is-hidden');
+  }
+
+  hideSplitHud(): void {
+    this.splitHud.classList.add('is-hidden');
+  }
+
+  updateSplitHud(
+    p1: { speedKmh: number; nitro: number; lap: number; position: number },
+    p2: { speedKmh: number; nitro: number; lap: number; position: number },
+  ): void {
+    this.splitP1Speed.textContent = String(Math.round(p1.speedKmh));
+    this.splitP2Speed.textContent = String(Math.round(p2.speedKmh));
+    this.splitP1Nitro.style.width = `${Math.max(0, Math.min(100, p1.nitro)).toFixed(1)}%`;
+    this.splitP2Nitro.style.width = `${Math.max(0, Math.min(100, p2.nitro)).toFixed(1)}%`;
+    this.splitP1Lap.textContent = `LAP ${p1.lap}`;
+    this.splitP2Lap.textContent = `LAP ${p2.lap}`;
+    this.splitP1Pos.textContent = `P${p1.position}`;
+    this.splitP2Pos.textContent = `P${p2.position}`;
   }
 
   showPause(): void {

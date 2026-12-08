@@ -1,8 +1,13 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  base: './',
+  server: {
+    host: true,
+  },
   build: {
-    // Three.js is a single large vendor dependency; keep the build output clean.
-    chunkSizeWarningLimit: 900,
+    // Three.js + the procedural game shell stay in one carefully budgeted
+    // chunk; PeerJS is split into its own lazy-loaded chunk.
+    chunkSizeWarningLimit: 1000,
   },
 });

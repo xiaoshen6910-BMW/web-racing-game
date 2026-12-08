@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
     <meta name="theme-color" content="#05030f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="format-detection" content="telephone=no" />
     <meta name="description" content="Neon Velocity — a procedural cyberpunk arcade racer built with Three.js." />
     <title>NEON // VELOCITY</title>
   </head>
@@ -129,6 +133,32 @@
         </div>
       </div>
 
+      <!-- ==================== SPLIT SCREEN HUD ======================= -->
+      <div id="split-hud" class="split-hud is-hidden">
+        <div class="split-hud-panel split-p1">
+          <div class="split-player-tag">1P // LEFT · WASD</div>
+          <div class="split-speed"><b id="split-p1-speed">0</b><span>KM/H</span></div>
+          <div class="split-meter"><span>NITRO</span><i><b id="split-p1-nitro"></b></i></div>
+          <div class="split-meta"><span id="split-p1-lap">LAP 1</span><em id="split-p1-pos">P1</em></div>
+        </div>
+        <div class="split-divider"></div>
+        <div class="split-hud-panel split-p2">
+          <div class="split-player-tag">2P // RIGHT · ARROWS</div>
+          <div class="split-speed"><b id="split-p2-speed">0</b><span>KM/H</span></div>
+          <div class="split-meter"><span>NITRO</span><i><b id="split-p2-nitro"></b></i></div>
+          <div class="split-meta"><span id="split-p2-lap">LAP 1</span><em id="split-p2-pos">P2</em></div>
+        </div>
+      </div>
+
+      <div id="online-hud" class="online-hud is-hidden">
+        <div class="online-hud-tag">ONLINE 1V1 // 30HZ LINK</div>
+        <div class="online-hud-body">
+          <span>RIVAL</span>
+          <b id="online-rival-lap">LAP 1</b>
+          <em id="online-rival-gap">--</em>
+        </div>
+      </div>
+
       <!-- ======================= TOUCH CONTROLS ====================== -->
       <div id="touch-controls" class="touch-controls is-hidden" aria-hidden="true">
         <div class="touch-steer">
@@ -139,6 +169,43 @@
           <button class="touch-btn drift-btn" data-control="drift" type="button">漂移</button>
           <button class="touch-btn nitro-btn" data-control="nitro" type="button">氮气</button>
           <button class="touch-btn brake-btn" data-control="brake" type="button">刹车</button>
+        </div>
+      </div>
+
+      <div id="online-modal" class="online-modal is-hidden">
+        <div class="online-backdrop" data-close-online></div>
+        <div class="online-card">
+          <header class="online-header">
+            <div>
+              <div class="online-kicker">PEER-TO-PEER // 2087</div>
+              <h2>跨屏联机 <span>// ONLINE 1V1</span></h2>
+              <p>手机 vs 电脑 · 4 位房间码直连 · 无需服务器</p>
+            </div>
+            <button id="btn-online-close" class="icon-close" type="button" aria-label="关闭联机 / Close online">✕</button>
+          </header>
+          <div class="online-options">
+            <section class="online-option">
+              <div class="lobby-label">房主 // HOST</div>
+              <p>使用当前赛道与天气创建房间，生成 4 位房间码。</p>
+              <button id="btn-online-create" class="primary-btn compact" type="button"><span class="btn-label">创建房间 // CREATE ROOM</span></button>
+            </section>
+            <section class="online-option">
+              <div class="lobby-label">客机 // GUEST</div>
+              <p>输入房主提供的 4 位房间码加入同一条赛道。</p>
+              <div class="online-join-row">
+                <input id="online-code-input" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="0000" aria-label="四位房间码 / Four digit room code" />
+                <button id="btn-online-join" class="primary-btn compact" type="button"><span class="btn-label">加入房间 // JOIN</span></button>
+              </div>
+            </section>
+          </div>
+          <div id="online-room" class="online-room is-hidden">
+            <span>房间码 // ROOM CODE</span>
+            <b id="online-room-code">----</b>
+          </div>
+          <div id="online-status" class="online-status">等待房主创建或客机加入…</div>
+          <button id="btn-online-start" class="primary-btn online-start" type="button" disabled>
+            <span class="btn-label">开始对战 // START DUEL</span>
+          </button>
         </div>
       </div>
 
@@ -194,6 +261,8 @@
                 <button class="mode-btn" type="button" data-mode="DRIFT_ATTACK">漂移王 // DRIFT</button>
                 <button class="mode-btn" type="button" data-mode="HOT_PURSUIT">通缉令 // PURSUIT</button>
                 <button class="mode-btn" type="button" data-mode="CHAMPIONSHIP">锦标赛 // CHAMP</button>
+                <button class="mode-btn" type="button" data-mode="SPLIT_SCREEN">同屏双人 // 2P</button>
+                <button class="mode-btn" type="button" data-mode="ONLINE_1V1">跨屏联机 // ONLINE</button>
               </div>
               <div id="mode-rules" class="mode-rules">
                 <b id="mode-rules-title">计时赛 // TIME TRIAL</b>
@@ -399,6 +468,7 @@
           <div class="results-kicker" id="results-kicker">RACE COMPLETE</div>
           <div class="results-place" id="results-place">P1</div>
           <div class="results-sub" id="results-sub">SUZUKA FIGURE-8 · 3 LAPS</div>
+          <div id="online-result" class="online-result is-hidden"></div>
           <div class="results-grid">
             <div class="result-stat"><span>总时间 // TOTAL TIME</span><b id="results-total">--:--.---</b></div>
             <div class="result-stat"><span>最快圈 // BEST LAP</span><b id="results-best">--:--.---</b></div>
@@ -422,6 +492,14 @@
         <div class="loading-inner">
           <div class="loader-ring"></div>
           <div class="loading-text">正在构建赛道 // BUILDING GRID…</div>
+        </div>
+      </div>
+
+      <div id="portrait-hint" class="portrait-hint" aria-hidden="true">
+        <div class="portrait-hint-card">
+          <div class="portrait-hint-icon">↻</div>
+          <b>建议横屏游玩 // ROTATE TO LANDSCAPE</b>
+          <span>请旋转手机，获得完整赛道视野与双人分屏体验。</span>
         </div>
       </div>
 

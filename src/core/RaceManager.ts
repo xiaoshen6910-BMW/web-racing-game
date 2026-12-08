@@ -78,6 +78,8 @@ interface Runner {
   stuckTimer: number;
   eliminated?: boolean;
   isPolice?: boolean;
+  isSecondPlayer?: boolean;
+  isRemote?: boolean;
 }
 
 export interface RaceManagerOptions {
@@ -105,6 +107,10 @@ export interface RaceManagerOptions {
   headlights?: boolean;
   nightMode?: boolean;
   challengeGhost?: BestLapRecord | null;
+  secondPlayerPhysics?: VehiclePhysics;
+  secondPlayerMesh?: CarMesh;
+  secondPlayerConfig?: CarConfig;
+  secondPlayerPaint?: string;
 }
 
 const SECTORS = [0.25, 0.5, 0.75];
@@ -113,6 +119,7 @@ export class RaceManager {
   readonly mode: GameMode;
   readonly trackView: TrackView;
   readonly player: Runner;
+  secondPlayer: Runner | null = null;
 
   phase: RacePhase = 'IDLE';
   elapsed = 0;
@@ -222,10 +229,42 @@ export class RaceManager {
     this.runners.push(this.player);
 
     if (
+      options.secondPlayerPhysics &&
+      options.secondPlayerMesh &&
+      options.secondPlayerConfig
+    ) {
+      const second: Runner = {
+        id: 'player-2',
+        name: 'PLAYER 2',
+        isPlayer: false,
+        config: options.secondPlayerConfig,
+        paint: options.secondPlayerPaint ?? '#ff2a85',
+        physics: options.secondPlayerPhysics,
+        mesh: options.secondPlayerMesh,
+        bot: null,
+        lap: 1,
+        lapTimes: [],
+        lapStart: 0,
+        sessionBestLapMs: Infinity,
+        nextSector: 0,
+        lastProgress: 0,
+        finished: false,
+        finishTime: 0,
+        topSpeed: 0,
+        padCooldowns: [],
+        stuckTimer: 0,
+        isSecondPlayer: true,
+      };
+      this.secondPlayer = second;
+      this.runners.push(second);
+    }
+
+    if (
       this.mode === 'AI_RACE' ||
       this.mode === 'ELIMINATION' ||
       this.mode === 'HOT_PURSUIT' ||
-      this.mode === 'CHAMPIONSHIP'
+      this.mode === 'CHAMPIONSHIP' ||
+      this.mode === 'SPLIT_SCREEN'
     ) {
       this.createBots();
     } else if (this.mode === 'TIME_TRIAL') {
@@ -245,14 +284,23 @@ export class RaceManager {
     const halfWidth = this.trackPath.halfWidth;
     const lateral = Math.min(5, halfWidth - 3);
     const police = this.mode === 'HOT_PURSUIT';
-    const grid: { progress: number; lateral: number }[] = [
-      { progress: 0.004, lateral: lateral },
-      { progress: 0.0065, lateral: -lateral },
-      { progress: 0.0065, lateral: lateral },
-      { progress: 0.009, lateral: -lateral },
-      { progress: 0.009, lateral: lateral },
-    ];
-    const count = police ? 3 : BOT_PROFILES.length;
+    const grid: { progress: number; lateral: number }[] =
+      this.mode === 'SPLIT_SCREEN'
+        ? [
+            { progress: 0.0025, lateral: -lateral },
+            { progress: 0.0025, lateral: lateral },
+            { progress: 0.001, lateral: -lateral },
+            { progress: 0.001, lateral: lateral },
+          ]
+        : [
+            { progress: 0.004, lateral: lateral },
+            { progress: 0.0065, lateral: -lateral },
+            { progress: 0.0065, lateral: lateral },
+            { progress: 0.009, lateral: -lateral },
+            { progress: 0.009, lateral: lateral },
+          ];
+    const count =
+      this.mode === 'SPLIT_SCREEN' ? 4 : police ? 3 : BOT_PROFILES.length;
     for (let i = 0; i < count; i++) {
       const botDriver = police
         ? new PoliceBot(i)
@@ -354,16 +402,21 @@ export class RaceManager {
 
   private resetRunner(runner: Runner): void {
     const isPlayer = runner.isPlayer;
-    const startProgress = isPlayer
-      ? this.mode === 'HOT_PURSUIT'
-        ? 0.022
-        : 0.004
-      : (this.botGrid[this.bots.indexOf(runner)]?.progress ?? 0.004);
-    const startLateral = isPlayer
-      ? this.mode === 'AI_RACE' || this.mode === 'HOT_PURSUIT'
-        ? -Math.min(5, this.trackPath.halfWidth - 3)
-        : 0
-      : (this.botGrid[this.bots.indexOf(runner)]?.lateral ?? 0);
+    const isSecond = runner.isSecondPlayer === true;
+    const startProgress = isSecond
+      ? 0.004
+      : isPlayer
+        ? this.mode === 'HOT_PURSUIT'
+          ? 0.022
+          : 0.004
+        : (this.botGrid[this.bots.indexOf(runner)]?.progress ?? 0.004);
+    const startLateral = isSecond
+      ? Math.min(5, this.trackPath.halfWidth - 3)
+      : isPlayer
+        ? this.mode === 'AI_RACE' || this.mode === 'HOT_PURSUIT' || this.mode === 'SPLIT_SCREEN'
+          ? -Math.min(5, this.trackPath.halfWidth - 3)
+          : 0
+        : (this.botGrid[this.bots.indexOf(runner)]?.lateral ?? 0);
 
     runner.eliminated = false;
     runner.physics.reset(startProgress, startLateral);
@@ -405,7 +458,7 @@ export class RaceManager {
     this.onPhaseChange?.('RACING');
   }
 
-  update(dt: number, playerInput: DriveInput): void {
+  update(dt: number, playerInput: DriveInput, secondInput?: DriveInput): void {
     if (this.disposed) return;
     if (this.phase === 'COUNTDOWN') {
       this.countdownRemaining -= dt;
@@ -436,6 +489,15 @@ export class RaceManager {
     this.player.physics.setSlipstream(this.computeSlipstream());
     this.updateRunner(this.player, dt, playerInput, true);
     if (this.phase !== 'RACING') return;
+
+    if (this.secondPlayer) {
+      this.updateRunner(
+        this.secondPlayer,
+        dt,
+        secondInput ?? { throttle: 0, steer: 0, drift: false, nitro: false },
+        false,
+      );
+    }
 
     const sensors = this.buildSensors();
     for (const bot of this.bots) {
@@ -1206,16 +1268,23 @@ export class RaceManager {
   }
 
   updateVisuals(dt: number): void {
-    for (const bot of this.bots) {
-      if (bot.eliminated) continue;
-      bot.mesh.setTransform(bot.physics.position, bot.physics.heading, bot.physics.pitch);
-      bot.mesh.update(dt, {
-        speed: bot.physics.speed,
-        steer: bot.physics.steer,
-        drifting: bot.physics.isDrifting,
-        nitroActive: bot.physics.isNitroActive,
-        boosting: bot.physics.isBoosting,
-        throttle: bot.physics.throttle,
+    const visualRunners = this.secondPlayer
+      ? [this.secondPlayer, ...this.bots]
+      : this.bots;
+    for (const runner of visualRunners) {
+      if (runner.eliminated) continue;
+      runner.mesh.setTransform(runner.physics.position, runner.physics.heading, runner.physics.pitch);
+      runner.mesh.update(dt, {
+        speed: runner.physics.speed,
+        steer: runner.physics.steer,
+        drifting: runner.physics.isDrifting,
+        nitroActive: runner.physics.isNitroActive,
+        boosting: runner.physics.isBoosting,
+        throttle: runner.physics.throttle,
+        travelHeading:
+          Math.hypot(runner.physics.velocity.x, runner.physics.velocity.y) > 2
+            ? Math.atan2(runner.physics.velocity.x, runner.physics.velocity.y)
+            : runner.physics.heading,
       });
     }
   }

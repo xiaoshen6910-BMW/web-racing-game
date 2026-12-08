@@ -49,6 +49,8 @@ import { BotDriver, BOT_PROFILES } from './ai/BotDriver';
 import { SynthAudio } from './audio/SynthAudio';
 import { HudManager, applyCssTheme, formatTimeMs } from './ui/HudManager';
 import { SaveManager } from './ui/SaveManager';
+import { OnlineDuel } from './net/OnlineDuel';
+import type { DuelRaceConfig, DuelRacerInfo, DuelRemoteState } from './net/OnlineDuel';
 
 const FIXED_DT = 1 / 120;
 
@@ -153,6 +155,14 @@ const MODE_RULES: Record<GameMode, { title: string; text: string }> = {
     title: '警车通缉令 // HOT PURSUIT',
     text: '三台警车追击；高速正撞与警车碰撞扣血，擦墙轻微损伤；冲过 3 个通缉检查点即可逃脱。',
   },
+  SPLIT_SCREEN: {
+    title: '同屏双人 // SPLIT SCREEN',
+    text: '左右分屏双视角。1P: WASD + Space + Left Shift；2P: 方向键 + Enter/Slash + Right Shift。',
+  },
+  ONLINE_1V1: {
+    title: '跨屏联机 // ONLINE 1V1',
+    text: 'PeerJS 点对点房间码；手机与电脑同场竞速，30Hz 同步位置、漂移与氮气状态。',
+  },
   CHAMPIONSHIP: {
     title: '生涯锦标赛 // CHAMPIONSHIP',
     text: '三阶三站积分制；每站按名次获得积分，传奇杯夺冠解锁 APEX-PROTO。',
@@ -236,12 +246,29 @@ class GameApp {
   private readonly photoExitBtn = mustGet<HTMLButtonElement>('photo-exit');
   private readonly finishCinematicEl = mustGet('finish-cinematic');
   private readonly victoryBannerEl = mustGet('victory-banner');
+  private readonly onlineModalEl = mustGet('online-modal');
+  private readonly onlineRoomEl = mustGet('online-room');
+  private readonly onlineRoomCodeEl = mustGet('online-room-code');
+  private readonly onlineStatusEl = mustGet('online-status');
+  private readonly onlineCodeInput = mustGet<HTMLInputElement>('online-code-input');
+  private readonly onlineCreateBtn = mustGet<HTMLButtonElement>('btn-online-create');
+  private readonly onlineJoinBtn = mustGet<HTMLButtonElement>('btn-online-join');
+  private readonly onlineStartBtn = mustGet<HTMLButtonElement>('btn-online-start');
+  private readonly onlineCloseBtn = mustGet<HTMLButtonElement>('btn-online-close');
+  private readonly onlineHudEl = mustGet('online-hud');
+  private readonly onlineRivalLapEl = mustGet('online-rival-lap');
+  private readonly onlineRivalGapEl = mustGet('online-rival-gap');
+  private readonly onlineResultEl = mustGet('online-result');
   private readonly champNextBtn = mustGet<HTMLButtonElement>('btn-champ-next');
 
   private hud!: HudManager;
   private trackView!: TrackView;
   private carMesh!: CarMesh;
   private physics!: VehiclePhysics;
+  private carMesh2: CarMesh | null = null;
+  private physics2: VehiclePhysics | null = null;
+  private cameraRig2: CameraRig | null = null;
+  private readonly player2Paint = '#ff2a85';
   private trackConfig!: TrackConfig;
   private carConfig!: CarConfig;
 
@@ -257,7 +284,16 @@ class GameApp {
   private garagePaint = '';
   private garagePreviewMesh: CarMesh | null = null;
   private garagePreviewAngle = 0;
-  private selectedChip: ChipId | null = null;
+  private previewChip: ChipId | null = null;
+  private readonly equippedChips = new Set<ChipId>();
+  private online: OnlineDuel | null = null;
+  private onlineHost = false;
+  private onlineLaunching = false;
+  private onlineRemoteInfo: DuelRacerInfo | null = null;
+  private onlineRemoteMesh: CarMesh | null = null;
+  private onlineRemoteState: DuelRemoteState | null = null;
+  private onlineLocalFinishMs: number | null = null;
+  private onlineRemoteFinishMs: number | null = null;
   private ghostEnabled = true;
   private paused = false;
   private photoMode = false;
@@ -552,6 +588,8 @@ class GameApp {
   }
 
   private buildSession(track: TrackConfig, car: CarConfig, paint: string): void {
+    this.disposeSplitPlayers();
+    this.disposeOnlineRemote();
     this.race?.dispose();
     this.race = null;
 
@@ -763,14 +801,29 @@ class GameApp {
       if (id) this.buyCosmetic(id);
     });
     this.chipShopEl.addEventListener('click', (event) => {
+      const confirm = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-confirm-chip]');
+      if (confirm) {
+        this.confirmChip();
+        return;
+      }
       const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.chip-card');
       const id = target?.dataset.chip as ChipId | undefined;
-      if (id) this.buyChip(id);
+      if (id) this.previewChipForRedeem(id);
     });
     this.garageCarTabsEl.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest<HTMLElement>('.garage-tab');
       const carId = target?.dataset.carTab;
       if (carId) this.selectGarageCar(carId);
+    });
+    this.onlineCreateBtn.addEventListener('click', () => this.createOnlineRoom());
+    this.onlineJoinBtn.addEventListener('click', () => this.joinOnlineRoom());
+    this.onlineStartBtn.addEventListener('click', () => this.beginOnlineDuel());
+    this.onlineCloseBtn.addEventListener('click', () => this.closeOnlineLobby());
+    document
+      .querySelector<HTMLElement>('[data-close-online]')
+      ?.addEventListener('click', () => this.closeOnlineLobby());
+    this.onlineCodeInput.addEventListener('input', () => {
+      this.onlineCodeInput.value = this.onlineCodeInput.value.replace(/\D/g, '').slice(0, 4);
     });
     mustGet('garage-close').addEventListener('click', () => this.closeGarage());
     mustGet('garage-done').addEventListener('click', () => this.closeGarage());
@@ -859,7 +912,9 @@ class GameApp {
   }
 
   private handleResize = (): void => {
-    this.cameraRig.setAspect(window.innerWidth / window.innerHeight);
+    const aspect = window.innerWidth / window.innerHeight;
+    this.cameraRig.setAspect(this.selectedMode === 'SPLIT_SCREEN' ? aspect / 2 : aspect);
+    this.cameraRig2?.setAspect(aspect / 2);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   };
@@ -893,7 +948,11 @@ class GameApp {
               ? `警车通缉令 // HOT PURSUIT · 逃脱`
               : this.selectedMode === 'CHAMPIONSHIP'
                 ? `生涯锦标赛 // CHAMPIONSHIP · 第 ${this.save.championship.currentRound + 1} 站`
-                : `计时赛 // TIME TRIAL · ${this.trackConfig.laps} 圈`;
+                : this.selectedMode === 'SPLIT_SCREEN'
+                  ? `同屏双人 // SPLIT SCREEN · ${this.trackConfig.laps} 圈`
+                  : this.selectedMode === 'ONLINE_1V1'
+                    ? '跨屏联机 // ONLINE 1V1 · 房间对战'
+                    : `计时赛 // TIME TRIAL · ${this.trackConfig.laps} 圈`;
 
     this.ghostToggleEl.classList.toggle('is-hidden', this.selectedMode !== 'TIME_TRIAL');
     this.ghostToggleEl.classList.toggle('is-off', !this.ghostEnabled);
@@ -1106,6 +1165,8 @@ class GameApp {
       this.race.dispose();
       this.race = null;
     }
+    if (mode !== 'SPLIT_SCREEN') this.disposeSplitPlayers();
+    if (mode !== 'ONLINE_1V1') this.closeOnlineLobby();
     if (mode === 'CHAMPIONSHIP') this.syncChampionshipTrack();
     this.renderMenu();
   }
@@ -1567,27 +1628,51 @@ class GameApp {
   }
 
   private renderChips(): void {
-    this.chipShopEl.innerHTML = CHIP_DEFS.map((chip) => {
-      const active = this.selectedChip === chip.id ? 'is-active' : '';
+    const preview = CHIP_DEFS.find((chip) => chip.id === this.previewChip) ?? null;
+    const cards = CHIP_DEFS.map((chip) => {
+      const equipped = this.equippedChips.has(chip.id);
+      const active = this.previewChip === chip.id || equipped ? 'is-active' : '';
+      const state = equipped ? '已装备 // EQUIPPED' : `${chip.labelEn} · ${chip.cost} CR`;
       return `<button class="chip-card ${active}" type="button" data-chip="${chip.id}">
         <b>${chip.label}</b>
-        <span>${chip.labelEn} · ${chip.cost} CR</span>
+        <span>${state}</span>
         <em>${chip.description}</em>
       </button>`;
     }).join('');
+    const prompt = preview
+      ? `<div class="chip-preview">
+          <div class="chip-preview-copy">
+            <b>${preview.label} // ${preview.labelEn}</b>
+            <span>${preview.description}</span>
+            <em>单局消耗 ${preview.cost} CR · 本局同类芯片仅可兑换一次</em>
+          </div>
+          <button class="chip-confirm ${this.equippedChips.has(preview.id) ? 'is-equipped' : ''}" type="button" data-confirm-chip="${preview.id}" ${this.equippedChips.has(preview.id) ? 'disabled' : ''}>
+            ${this.equippedChips.has(preview.id) ? '已装备 // EQUIPPED' : `确认兑换 // REDEEM (${preview.cost} CR)`}
+          </button>
+        </div>`
+      : `<div class="chip-preview chip-preview-empty">点击芯片查看详情；确认兑换后才会扣除积分。</div>`;
+    this.chipShopEl.innerHTML = cards + prompt;
   }
 
-  private buyChip(id: ChipId): void {
+  private previewChipForRedeem(id: ChipId): void {
     if (this.state !== 'MENU') return;
-    if (this.selectedChip === id) return;
+    this.previewChip = id;
+    this.renderChips();
+  }
+
+  private confirmChip(): void {
+    if (this.state !== 'MENU' || !this.previewChip) return;
+    const id = this.previewChip;
+    if (this.equippedChips.has(id)) return;
     const chip = CHIP_DEFS.find((entry) => entry.id === id);
     if (!chip) return;
     if (!this.save.spendCoins(chip.cost)) {
       this.showMenuToast('积分不足 // NOT ENOUGH CREDITS');
       return;
     }
-    this.selectedChip = id;
-    this.showMenuToast(`${chip.label} 已装载 // ${chip.labelEn} READY`);
+    this.equippedChips.add(id);
+    this.previewChip = null;
+    this.showMenuToast(`${chip.label} 已装备 // ${chip.labelEn} EQUIPPED`);
     this.renderMenu();
   }
 
@@ -1822,8 +1907,13 @@ class GameApp {
   /* ------------------------------------------------------------------ */
 
   private startRace(): void {
+    if (this.selectedMode === 'ONLINE_1V1' && !this.onlineLaunching) {
+      this.openOnlineLobby();
+      return;
+    }
     if (
       this.selectedMode !== 'CHAMPIONSHIP' &&
+      this.selectedMode !== 'ONLINE_1V1' &&
       !this.save.isTrackUnlocked(this.selectedTrackId)
     ) {
       this.showMenuToast('赛道尚未解锁 // CIRCUIT LOCKED');
@@ -1836,6 +1926,11 @@ class GameApp {
     this.victoryBannerEl.classList.add('is-hidden');
     this.disposeRaceStarter();
     this.victoryCelebrated = false;
+    if (this.selectedMode !== 'ONLINE_1V1') {
+      this.closeOnlineLobby();
+      this.onlineHudEl.classList.add('is-hidden');
+      this.onlineResultEl.classList.add('is-hidden');
+    }
     this.celebration.reset();
     this.trackView.resetCrowdCelebration();
     if (this.selectedMode === 'CHAMPIONSHIP') this.syncChampionshipTrack();
@@ -1845,20 +1940,30 @@ class GameApp {
     this.hud.hideResults();
     this.hud.show();
 
+    if (this.selectedMode === 'SPLIT_SCREEN') this.ensureSplitPlayers();
+    else this.disposeSplitPlayers();
     const race = this.ensureRace();
-    const chip = this.selectedChip;
     race.setChips({
-      launchBoost: chip === 'launch',
-      shield: chip === 'shield',
-      doubleCoins: chip === 'double',
+      launchBoost: this.equippedChips.has('launch'),
+      shield: this.equippedChips.has('shield'),
+      doubleCoins: this.equippedChips.has('double'),
     });
-    this.selectedChip = null;
+    this.equippedChips.clear();
+    this.previewChip = null;
     race.setGhostEnabled(this.ghostEnabled);
     this.sparkSystem.clear();
     race.start();
     this.renderChips();
     this.state = 'COUNTDOWN';
     this.cameraRig.snapTo(this.physics.position, this.physics.heading);
+    if (this.cameraRig2 && this.physics2) {
+      this.cameraRig2.snapTo(this.physics2.position, this.physics2.heading);
+    }
+    if (this.selectedMode === 'SPLIT_SCREEN') {
+      this.hud.showSplitHud();
+    } else {
+      this.hud.hideSplitHud();
+    }
     this.audio.setRacing(true);
 
     if (
@@ -1873,6 +1978,304 @@ class GameApp {
       );
       this.raceStarter.play();
     }
+  }
+
+  private ensureSplitPlayers(): void {
+    if (this.physics2 && this.physics2.track === this.trackView.path) {
+      return;
+    }
+    this.disposeSplitPlayers();
+    const physics = new VehiclePhysics(
+      this.trackView.path,
+      this.carConfig,
+      this.save.getUpgrades(this.carConfig.id),
+      this.save.proTuning,
+    );
+    physics.setSurfaceGrip(this.weatherGrip);
+    const mesh = new CarMesh(this.carConfig, this.currentCarMeshOptions(this.player2Paint));
+    mesh.setTransform(physics.position, physics.heading, physics.pitch);
+    const camera = new CameraRig(window.innerWidth / 2 / window.innerHeight);
+    this.scene.add(mesh.group, mesh.effectsRoot);
+    this.physics2 = physics;
+    this.carMesh2 = mesh;
+    this.cameraRig2 = camera;
+  }
+
+  private disposeSplitPlayers(): void {
+    if (this.carMesh2) {
+      this.scene.remove(this.carMesh2.group);
+      this.scene.remove(this.carMesh2.effectsRoot);
+      this.carMesh2.dispose();
+    }
+    this.carMesh2 = null;
+    this.physics2 = null;
+    this.cameraRig2 = null;
+  }
+
+  private openOnlineLobby(): void {
+    if (this.state !== 'MENU') return;
+    if (this.online) {
+      this.online.close();
+      this.online = null;
+      this.disposeOnlineRemote();
+    }
+    this.onlineModalEl.classList.remove('is-hidden');
+    this.onlineRoomEl.classList.add('is-hidden');
+    this.onlineCodeInput.value = '';
+    this.onlineStartBtn.disabled = true;
+    this.onlineHost = false;
+    this.onlineRemoteInfo = null;
+    this.onlineRemoteState = null;
+    this.onlineResultEl.classList.add('is-hidden');
+    this.setOnlineStatus('选择创建房间或加入房间。');
+  }
+
+  private setOnlineStatus(text: string): void {
+    this.onlineStatusEl.textContent = text;
+  }
+
+  private closeOnlineLobby(): void {
+    this.online?.close();
+    this.online = null;
+    this.onlineModalEl.classList.add('is-hidden');
+    this.onlineHudEl.classList.add('is-hidden');
+    this.disposeOnlineRemote();
+  }
+
+  private createOnlineRoom(): void {
+    if (this.state !== 'MENU') return;
+    this.closeOnlineLobby();
+    this.onlineHost = true;
+    this.onlineRemoteInfo = null;
+    this.onlineLocalFinishMs = null;
+    this.onlineRemoteFinishMs = null;
+    this.onlineModalEl.classList.remove('is-hidden');
+    this.onlineStartBtn.disabled = true;
+    this.onlineRoomEl.classList.remove('is-hidden');
+    this.onlineRoomCodeEl.textContent = '----';
+    this.setOnlineStatus('正在连接 PeerJS…');
+    const config: DuelRaceConfig = {
+      trackId: this.selectedTrackId,
+      weather: this.weather,
+    };
+    const online = new OnlineDuel(
+      'HOST',
+      config,
+      { carId: this.selectedCarId, paint: this.playerPaint },
+      this.onlineCallbacks(),
+    );
+    this.online = online;
+    void online.createRoom().catch(() => {
+      if (this.online === online) this.setOnlineStatus('创建房间失败。');
+    });
+  }
+
+  private joinOnlineRoom(): void {
+    if (this.state !== 'MENU') return;
+    const code = this.onlineCodeInput.value.replace(/\D/g, '').slice(0, 4);
+    if (code.length !== 4) {
+      this.setOnlineStatus('请输入 4 位房间码。');
+      return;
+    }
+    this.closeOnlineLobby();
+    this.onlineHost = false;
+    this.onlineRemoteInfo = null;
+    this.onlineLocalFinishMs = null;
+    this.onlineRemoteFinishMs = null;
+    this.onlineModalEl.classList.remove('is-hidden');
+    this.onlineStartBtn.disabled = true;
+    this.setOnlineStatus('正在连接房间…');
+    const online = new OnlineDuel(
+      'GUEST',
+      { trackId: this.selectedTrackId, weather: this.weather },
+      { carId: this.selectedCarId, paint: this.playerPaint },
+      this.onlineCallbacks(),
+    );
+    this.online = online;
+    void online.joinRoom(code).catch(() => {
+      if (this.online === online) this.setOnlineStatus('加入房间失败。');
+    });
+  }
+
+  private beginOnlineDuel(): void {
+    if (!this.online || !this.onlineHost) return;
+    this.onlineStartBtn.disabled = true;
+    this.online.begin();
+  }
+
+  private onlineCallbacks() {
+    return {
+      onRoomCode: (code: string) => {
+        this.onlineRoomCodeEl.textContent = code;
+        this.setOnlineStatus('房间已创建，等待另一台设备加入…');
+      },
+      onPeerJoined: (info: DuelRacerInfo) => {
+        this.onlineRemoteInfo = info;
+        this.onlineStartBtn.disabled = false;
+        this.setOnlineStatus('对手已连接，可以开始对战。');
+      },
+      onReady: (config: DuelRaceConfig, remoteInfo: DuelRacerInfo) => {
+        this.onlineRemoteInfo = remoteInfo;
+        this.applyOnlineConfig(config);
+        this.setOnlineStatus('赛道与天气已同步，等待房主开始…');
+      },
+      onStart: (config: DuelRaceConfig) => {
+        this.startOnlineRace(config);
+      },
+      onRemoteState: (state: DuelRemoteState) => {
+        this.onlineRemoteState = state;
+        this.updateOnlineHud();
+      },
+      onRemoteFinish: (timeMs: number) => {
+        this.onlineRemoteFinishMs = timeMs;
+        this.updateOnlineResult();
+      },
+      onStatus: (text: string) => this.setOnlineStatus(text),
+      onError: (text: string) => {
+        this.setOnlineStatus(text);
+        this.showMenuToast(text, 1800);
+      },
+      onClosed: () => {
+        this.onlineHudEl.classList.add('is-hidden');
+        this.setOnlineStatus('对手已断开连接。');
+        this.showMenuToast('联机对手已断开 // CONNECTION LOST', 1800);
+        this.online?.close();
+        this.online = null;
+        this.disposeOnlineRemote();
+      },
+    };
+  }
+
+  private applyOnlineConfig(config: DuelRaceConfig): void {
+    const track = getTrackById(config.trackId);
+    const trackChanged = this.trackConfig?.id !== track.id;
+    const weatherChanged = this.weather !== config.weather;
+    this.selectedTrackId = track.id;
+    this.activeTrackCategory = track.category;
+    this.weather = config.weather;
+    this.save.setWeather(config.weather);
+    if (trackChanged || weatherChanged || !this.trackView) {
+      this.buildSession(track, this.carConfig, this.playerPaint);
+    }
+    this.renderMenu();
+  }
+
+  private startOnlineRace(config: DuelRaceConfig): void {
+    if (this.onlineLocalFinishMs !== null) return;
+    this.applyOnlineConfig(config);
+    this.onlineModalEl.classList.add('is-hidden');
+    this.onlineLocalFinishMs = null;
+    this.onlineRemoteFinishMs = null;
+    this.onlineRemoteState = null;
+    this.ensureOnlineRemoteMesh(this.onlineRemoteInfo);
+    this.onlineLaunching = true;
+    try {
+      this.startRace();
+    } finally {
+      this.onlineLaunching = false;
+    }
+    this.onlineHudEl.classList.remove('is-hidden');
+    this.onlineResultEl.classList.add('is-hidden');
+  }
+
+  private ensureOnlineRemoteMesh(info: DuelRacerInfo | null): void {
+    this.disposeOnlineRemote();
+    const config = getCarById(info?.carId ?? this.selectedCarId);
+    const paint = info?.paint ?? '#66ccff';
+    const mesh = new CarMesh(config, {
+      primaryColor: paint,
+      accentColor: accentFor(paint),
+      detail: 'full',
+      wheelStyle: this.save.visualCustom.wheelStyle,
+      headlights: this.weather === 'MIDNIGHT_NEON',
+      nightMode: this.weather === 'MIDNIGHT_NEON' || this.weather === 'HEAVY_RAIN',
+    });
+    const frame = this.trackView.path.frameAt(0.004);
+    const position = frame.position
+      .clone()
+      .addScaledVector(frame.flatTangent, 0.5)
+      .addScaledVector(frame.right, 5);
+    position.y += 0.02;
+    mesh.setTransform(position, Math.atan2(frame.flatTangent.x, frame.flatTangent.z), 0);
+    this.scene.add(mesh.group, mesh.effectsRoot);
+    this.onlineRemoteMesh = mesh;
+  }
+
+  private disposeOnlineRemote(): void {
+    if (!this.onlineRemoteMesh) return;
+    this.scene.remove(this.onlineRemoteMesh.group);
+    this.scene.remove(this.onlineRemoteMesh.effectsRoot);
+    this.onlineRemoteMesh.dispose();
+    this.onlineRemoteMesh = null;
+  }
+
+  private updateOnlineNetwork(): void {
+    if (!this.online || this.selectedMode !== 'ONLINE_1V1' || !this.race) return;
+    const physics = this.physics;
+    this.online.sendState({
+      x: physics.position.x,
+      y: physics.position.y,
+      z: physics.position.z,
+      heading: physics.heading,
+      speed: physics.speed,
+      steer: physics.steer,
+      drifting: physics.isDrifting,
+      nitroActive: physics.isNitroActive,
+      boosting: physics.isBoosting,
+      lap: this.race.playerLap,
+      progress: physics.splineProgress,
+      receivedAt: 0,
+    });
+  }
+
+  private updateRemoteOnlineCar(dt: number): void {
+    const mesh = this.onlineRemoteMesh;
+    const state = this.onlineRemoteState;
+    if (!mesh || !state) return;
+    mesh.group.visible = true;
+    mesh.effectsRoot.visible = true;
+    mesh.setTransform(
+      new THREE.Vector3(state.x, state.y, state.z),
+      state.heading,
+      0,
+    );
+    mesh.update(dt, {
+      speed: state.speed,
+      steer: state.steer,
+      drifting: state.drifting,
+      nitroActive: state.nitroActive,
+      boosting: state.boosting,
+      throttle: 0.4,
+      travelHeading: state.heading,
+    });
+  }
+
+  private updateOnlineHud(): void {
+    if (!this.onlineRemoteState || !this.race) return;
+    const state = this.onlineRemoteState;
+    this.onlineRivalLapEl.textContent = `LAP ${state.lap}`;
+    const local = this.race.playerLap - 1 + this.physics.splineProgress;
+    const remote = state.lap - 1 + state.progress;
+    const gap = remote - local;
+    this.onlineRivalGapEl.textContent = `${gap >= 0 ? '+' : ''}${(gap * 100).toFixed(0)}%`;
+  }
+
+  private updateOnlineResult(): void {
+    if (this.onlineLocalFinishMs === null) {
+      this.onlineResultEl.classList.add('is-hidden');
+      return;
+    }
+    const local = this.onlineLocalFinishMs;
+    const remote = this.onlineRemoteFinishMs;
+    this.onlineResultEl.classList.remove('is-hidden');
+    if (remote === null) {
+      this.onlineResultEl.textContent = `本机完成 ${formatTimeMs(local)} // 等待对手冲线…`;
+      return;
+    }
+    const won = local <= remote;
+    this.onlineResultEl.textContent = won
+      ? `1V1 VICTORY // 本机胜出 · ${formatTimeMs(local)} vs ${formatTimeMs(remote)}`
+      : `1V1 DEFEAT // 对手胜出 · ${formatTimeMs(local)} vs ${formatTimeMs(remote)}`;
   }
 
   private disposeRaceStarter(): void {
@@ -1892,6 +2295,10 @@ class GameApp {
       playerMesh: this.carMesh,
       playerConfig: this.carConfig,
       playerPaint: this.playerPaint,
+      secondPlayerPhysics: this.selectedMode === 'SPLIT_SCREEN' ? this.physics2 ?? undefined : undefined,
+      secondPlayerMesh: this.selectedMode === 'SPLIT_SCREEN' ? this.carMesh2 ?? undefined : undefined,
+      secondPlayerConfig: this.selectedMode === 'SPLIT_SCREEN' ? this.carConfig : undefined,
+      secondPlayerPaint: this.player2Paint,
       hud: this.hud,
       audio: this.audio,
       save: this.save,
@@ -1936,10 +2343,25 @@ class GameApp {
     this.state = 'FINISHED';
     this.paused = false;
     this.hud.hidePause();
+    this.hud.hideSplitHud();
     this.disposeRaceStarter();
     this.audio.setRacing(false);
     this.audio.setCrowd(0, 0);
 
+    if (result.mode === 'ONLINE_1V1') {
+      this.onlineLocalFinishMs = result.totalTimeMs;
+      this.online?.sendFinish(result.totalTimeMs);
+      this.onlineHudEl.classList.add('is-hidden');
+      this.updateOnlineResult();
+    }
+    if (result.mode === 'SPLIT_SCREEN') {
+      const standings = this.race?.getStandings() ?? [];
+      const p1 = standings.find((entry) => entry.isPlayer);
+      const p2 = standings.find((entry) => entry.id === 'player-2');
+      this.onlineResultEl.classList.remove('is-hidden');
+      this.onlineResultEl.textContent =
+        `同屏双人结算 // 1P P${p1?.position ?? 1} · 2P P${p2?.position ?? 2}`;
+    }
     const victory = this.isVictoryResult(result);
     if (victory && !this.victoryCelebrated) {
       this.victoryCelebrated = true;
@@ -1999,6 +2421,7 @@ class GameApp {
   }
 
   private isVictoryResult(result: RaceResult): boolean {
+    if (result.mode === 'ONLINE_1V1') return false;
     if (result.eliminated || result.caught) return false;
     if (result.mode === 'DRIFT_ATTACK') return result.driftMedal === 'GOLD';
     if (result.mode === 'TIME_TRIAL') return result.isNewBestLap;
@@ -2044,6 +2467,9 @@ class GameApp {
     this.audio.setCrowd(0, 0);
     this.disposeRaceStarter();
     this.victoryCelebrated = false;
+    this.closeOnlineLobby();
+    this.onlineHudEl.classList.add('is-hidden');
+    this.onlineResultEl.classList.add('is-hidden');
     this.celebration.reset();
     this.trackView.resetCrowdCelebration();
     this.clearResultsTimer();
@@ -2053,6 +2479,7 @@ class GameApp {
     this.hud.hideResults();
     this.race?.dispose();
     this.race = null;
+    this.disposeSplitPlayers();
     if (this.selectedMode === 'CHAMPIONSHIP') this.syncChampionshipTrack();
     this.physics.reset(0.004, 0);
     this.physics.finished = false;
@@ -2097,10 +2524,12 @@ class GameApp {
       (this.state === 'COUNTDOWN' || this.state === 'RACING')
     ) {
       this.accumulator += dt;
-      const drive = this.input.driveInput;
+      const split = this.selectedMode === 'SPLIT_SCREEN';
+      const drive = this.input.getDriveInputFor(1, split);
+      const drive2 = split ? this.input.getDriveInputFor(2, true) : undefined;
       let steps = 0;
       while (this.accumulator >= FIXED_DT && steps < 10) {
-        this.race.update(FIXED_DT, drive);
+        this.race.update(FIXED_DT, drive, drive2);
         this.accumulator -= FIXED_DT;
         steps++;
         if (this.race.phase === 'FINISHED') break;
@@ -2131,6 +2560,8 @@ class GameApp {
     this.weatherSystem.update(dt, this.physics.position);
     this.updateLightning(dt);
     this.race?.updateVisuals(dt);
+    this.updateRemoteOnlineCar(dt);
+    this.updateOnlineNetwork();
     this.sparkSystem.update(dt);
     this.celebration.update(dt);
     if (this.garagePreviewMesh) {
@@ -2152,9 +2583,34 @@ class GameApp {
     this.updateCamera(dt);
     this.updateAudio();
     this.updateHud();
-    this.renderer.render(this.scene, this.cameraRig.camera);
+    this.renderFrame();
     requestAnimationFrame(this.frame);
   };
+
+  private renderFrame(): void {
+    const split =
+      this.selectedMode === 'SPLIT_SCREEN' &&
+      this.cameraRig2 !== null &&
+      this.physics2 !== null;
+    if (!split) {
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+      this.renderer.render(this.scene, this.cameraRig.camera);
+      return;
+    }
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const half = Math.floor(width / 2);
+    this.renderer.setScissorTest(true);
+    this.renderer.setViewport(0, 0, half, height);
+    this.renderer.setScissor(0, 0, half, height);
+    this.renderer.render(this.scene, this.cameraRig.camera);
+    this.renderer.setViewport(half, 0, width - half, height);
+    this.renderer.setScissor(half, 0, width - half, height);
+    this.renderer.render(this.scene, this.cameraRig2!.camera);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, width, height);
+  }
 
   private updateCar(dt: number): void {
     this.carMesh.setTransform(this.physics.position, this.physics.heading, this.physics.pitch);
@@ -2185,6 +2641,43 @@ class GameApp {
       this.cameraRig.camera.lookAt(target);
       return;
     }
+    if (
+      this.selectedMode === 'SPLIT_SCREEN' &&
+      this.physics2 &&
+      this.cameraRig2
+    ) {
+      const aspect = window.innerWidth / 2 / window.innerHeight;
+      this.cameraRig.setAspect(aspect);
+      this.cameraRig2.setAspect(aspect);
+      this.cameraRig.update(
+        dt,
+        this.physics.position,
+        this.physics.heading,
+        this.physics.speed,
+        this.physics.stats.maxSpeed,
+        {
+          drifting: this.physics.isDrifting,
+          nitroActive: this.physics.isNitroActive,
+          boosting: this.physics.isBoosting,
+          steer: this.physics.steer,
+        },
+      );
+      this.cameraRig2.update(
+        dt,
+        this.physics2.position,
+        this.physics2.heading,
+        this.physics2.speed,
+        this.physics2.stats.maxSpeed,
+        {
+          drifting: this.physics2.isDrifting,
+          nitroActive: this.physics2.isNitroActive,
+          boosting: this.physics2.isBoosting,
+          steer: this.physics2.steer,
+        },
+      );
+      return;
+    }
+
     if (this.finishCinematic) {
       const carPos = this.physics.position;
       const t = (this.elapsed - this.finishCinematicStart) * 0.55;
@@ -2273,6 +2766,26 @@ class GameApp {
   private updateHud(): void {
     const physics = this.physics;
     const race = this.race;
+    if (this.selectedMode === 'SPLIT_SCREEN' && this.physics2) {
+      const standings = race?.getStandings() ?? [];
+      const p1 = standings.find((entry) => entry.isPlayer);
+      const p2 = standings.find((entry) => entry.id === 'player-2');
+      this.hud.updateSplitHud(
+        {
+          speedKmh: physics.speedKmh,
+          nitro: physics.nitro,
+          lap: p1?.lap ?? 1,
+          position: p1?.position ?? 1,
+        },
+        {
+          speedKmh: this.physics2.speedKmh,
+          nitro: this.physics2.nitro,
+          lap: p2?.lap ?? 1,
+          position: p2?.position ?? 2,
+        },
+      );
+      return;
+    }
     const awareness = race?.getPlayerAwareness() ?? {
       slipstream: false,
       blindLeft: false,
