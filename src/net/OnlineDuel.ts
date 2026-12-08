@@ -43,6 +43,19 @@ const PEER_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    // Public Open Relay TURN improves connectivity across restrictive VPNs
+    // and mobile carrier NATs. They relay only WebRTC media, never game data
+    // storage, and no account/backend is required.
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
 } as const;
 
