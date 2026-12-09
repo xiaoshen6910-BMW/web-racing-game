@@ -25,19 +25,10 @@ import { TRACKS } from '../config/tracks';
 
 const SAVE_KEY = 'neon-velocity-save-v1';
 
-const DEFAULT_UNLOCKED_TRACK_IDS: readonly string[] = [
-  'shanghai-circuit',
-  'monza-temple',
-  'monaco-harbor',
-  'spa-forest',
-];
-
-/** Profiles created before V3 keep every circuit they already had. */
-const LEGACY_UNLOCKED_TRACK_IDS: readonly string[] = [
-  ...DEFAULT_UNLOCKED_TRACK_IDS,
-  'nurburg-green-hell',
-];
-
+const DEFAULT_UNLOCKED_TRACK_IDS: readonly string[] = TRACKS.map(
+  (track) => track.id,
+);
+const LEGACY_UNLOCKED_TRACK_IDS: readonly string[] = DEFAULT_UNLOCKED_TRACK_IDS;
 const DEFAULT_VISUAL: VisualCustomConfig = {
   bodyColor: '#ff8a00',
   underglowColor: '#00f0ff',
@@ -544,6 +535,14 @@ export class SaveManager {
     if (!Number.isFinite(amount) || amount < 0) return false;
     if (this.data.coins < amount) return false;
     this.data.coins -= Math.floor(amount);
+    this.write();
+    return true;
+  }
+
+  grantCar(carId: string): boolean {
+    const car = CARS.find((candidate) => candidate.id === carId);
+    if (!car || this.isCarUnlocked(carId)) return false;
+    this.data.unlockedCars.push(carId);
     this.write();
     return true;
   }

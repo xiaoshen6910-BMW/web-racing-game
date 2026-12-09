@@ -76,7 +76,15 @@ export class VehiclePhysics {
 
   /** Weather grip multiplier: HEAVY_RAIN uses 0.86. */
   setSurfaceGrip(multiplier: number): void {
-    this.surfaceGrip = THREE.MathUtils.clamp(multiplier, 0.55, 1.2);
+    // Off-road hardware keeps full mechanical grip even in the storm.
+    this.surfaceGrip =
+      this.config.group === 'OFFROAD'
+        ? 1
+        : THREE.MathUtils.clamp(multiplier, 0.55, 1.2);
+  }
+
+  get collisionMass(): number {
+    return this.stats.collisionMass;
   }
 
   get gripMultiplier(): number {
@@ -95,7 +103,7 @@ export class VehiclePhysics {
   get maxSpeed(): number {
     let max = this.stats.maxSpeed;
     if (this.slipstreaming) max *= 1.12;
-    if (this.isNitroActive) max *= 1.22;
+    if (this.isNitroActive) max *= 1.22 * this.stats.nitroBoostMultiplier;
     if (this.boostTimer > 0) max *= 1.12 + this.boostPower * 0.06;
     return max;
   }
@@ -267,7 +275,10 @@ export class VehiclePhysics {
 
     if (this.isDrifting) {
       // 0 -> 100% in roughly 1.5 seconds at full steering lock.
-      const rate = (30 + 38 * Math.abs(steerTarget)) * (0.85 + this.stats.driftFactor * 0.15);
+      const rate =
+        (30 + 38 * Math.abs(steerTarget)) *
+        (0.85 + this.stats.driftFactor * 0.15) *
+        this.stats.driftChargeMultiplier;
       this.driftCharge = Math.min(100, this.driftCharge + rate * dt);
       this.nitro = Math.min(
         100,
@@ -346,7 +357,10 @@ export class VehiclePhysics {
     vForward = baseForward + engineDelta;
     vLateral = this.velocity.x * newRightX + this.velocity.y * newRightZ;
 
-    const grip = (this.isDrifting ? 1.25 : 7.4) * this.surfaceGrip;
+    const grip =
+      (this.isDrifting ? 1.25 : 7.4) *
+      this.surfaceGrip *
+      this.stats.downforceMultiplier;
     const speedBeforeGrip = Math.hypot(vForward, vLateral);
     vLateral *= Math.exp(-grip * dt);
     // Grip redirects momentum instead of deleting it. This keeps corner exit
@@ -429,8 +443,12 @@ export class VehiclePhysics {
       // A visible corner-exit kick: an immediate forward impulse plus a short
       // overboost window. The impulse makes the reward readable even at
       // low-to-mid speeds.
-      this.applyBoost(0.8 + ratio * 0.7, 0.7 + ratio * 0.4);
-      const kick = 1.2 + ratio * 4.5;
+      const boostMultiplier = this.stats.miniBoostMultiplier;
+      this.applyBoost(
+        (0.8 + ratio * 0.7) * boostMultiplier,
+        (0.7 + ratio * 0.4) * boostMultiplier,
+      );
+      const kick = (1.2 + ratio * 4.5) * boostMultiplier;
       this.velocity.x += Math.sin(this.heading) * kick;
       this.velocity.y += Math.cos(this.heading) * kick;
       this.nitro = Math.min(

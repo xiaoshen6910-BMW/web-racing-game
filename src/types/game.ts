@@ -17,6 +17,7 @@ export type WheelStyle = 'SPOKE_5' | 'MULTI_SPOKE' | 'AERO_DISC';
 export type CosmeticId = 'neon-trail' | 'widebody-kit';
 export type FlameColor = 'CYAN_BLUE' | 'NEON_PURPLE' | 'SOLAR_GOLD' | 'TOXIC_GREEN';
 export type CarArchetype = 'BALANCED' | 'SPEED' | 'DRIFT';
+export type CarGroup = 'STREET' | 'OFFROAD' | 'HYPER' | 'FORMULA';
 export type CarModelId =
   | 'supra-98'
   | 'nsx-r92'
@@ -29,13 +30,29 @@ export type CarModelId =
   | 'rx7-fd'
   | 'huayra-bc'
   | 'jesko-abs'
-  | 'chiron-ss';
+  | 'chiron-ss'
+  | 'rs6-avant'
+  | 'wrx-rally'
+  | 'baja-truck'
+  | 'g63-offroad'
+  | 'dakar-buggy'
+  | 'f1-veloce'
+  | 'f1-legend'
+  | 'apex-lmp'
+  | 'valkyrie-amr';
 
 export interface CarConfig {
   id: string;
   name: string;
   model: CarModelId;
   archetype: CarArchetype;
+  group: CarGroup;
+  /** Chinese background / mechanical profile. */
+  description: string;
+  /** Short standout physics trait shown as a badge. */
+  advantageTag: string;
+  /** Recommended circuit types or specific venues. */
+  recommendedTracks: readonly string[];
   baseMaxSpeed: number; // 基础极速（单位：m/s）
   baseAcceleration: number; // 基础加速度（单位：m/s²）
   baseHandling: number; // 转向灵敏度
@@ -79,6 +96,14 @@ export interface ChampionshipState {
 
 export type TrackScenery = 'city' | 'forest' | 'harbor' | 'mountain';
 export type TrackCategory = 'URBAN' | 'COASTAL' | 'MOUNTAIN' | 'PRO';
+export type TrackContinent =
+  | 'EUROPE'
+  | 'ASIA'
+  | 'NORTH_AMERICA'
+  | 'SOUTH_AMERICA'
+  | 'OCEANIA'
+  | 'AFRICA'
+  | 'ANTARCTICA';
 
 export interface TrackConfig {
   id: string;
@@ -119,6 +144,12 @@ export interface TrackConfig {
   overpass?: boolean;
   /** Extra long bridge piers and cables. */
   causeway?: boolean;
+  /** World tour metadata. */
+  continent?: TrackContinent;
+  country?: string;
+  location?: { lat: number; lng: number };
+  history?: string;
+  tags?: readonly string[];
 }
 
 export interface RacerState {
@@ -196,6 +227,12 @@ export interface EffectiveCarStats {
   handling: number;
   driftFactor: number;
   nitroEfficiency: number;
+  /** Group-specific physics traits. */
+  driftChargeMultiplier: number;
+  miniBoostMultiplier: number;
+  nitroBoostMultiplier: number;
+  downforceMultiplier: number;
+  collisionMass: number;
 }
 
 /** Per-frame driving intent shared by player input and AI drivers. */

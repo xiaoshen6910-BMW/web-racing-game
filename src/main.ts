@@ -2,20 +2,23 @@ import './style.css';
 import * as THREE from 'three';
 import type {
   CarConfig,
+  CarGroup,
   ChampionshipState,
   CosmeticId,
   FlameColor,
   GameMode,
   GameState,
   RaceResult,
-  TrackCategory,
   TrackConfig,
+  TrackContinent,
   UpgradeKeyLike,
   WeatherType,
   WheelStyle,
 } from './types/game';
 import {
   ARCHETYPE_LABEL,
+  CAR_GROUP_LABELS,
+  CAR_GROUP_ORDER,
   CARS,
   COSMETIC_ITEMS,
   CYBER_UPGRADE_START,
@@ -27,10 +30,9 @@ import {
 } from './config/cars';
 import {
   TRACKS,
-  TRACK_CATEGORY_LABELS,
-  TRACK_CATEGORY_ORDER,
+  TRACK_CONTINENT_LABELS,
+  TRACK_CONTINENT_ORDER,
   getTrackById,
-  trackDisplayName,
 } from './config/tracks';
 import { TrackPath, TrackView } from './core/TrackBuilder';
 import { CarMesh } from './core/CarMesh';
@@ -171,9 +173,9 @@ const MODE_RULES: Record<GameMode, { title: string; text: string }> = {
 
 const CHAMPIONSHIP_POINTS = [25, 18, 15, 12, 10, 8];
 const CHAMPIONSHIP_TRACKS: Record<ChampionshipState['tier'], readonly string[]> = {
-  ROOKIE: ['neon-city', 'monaco-harbor', 'monza-temple'],
-  MASTER: ['sunset-coast', 'cloud-ridge', 'spa-forest'],
-  LEGEND: ['tokyo-bay-skyway', 'akina-hairpins', 'nurburg-green-hell'],
+  ROOKIE: ['monza-temple', 'silverstone', 'monaco-harbor'],
+  MASTER: ['spa-forest', 'suzuka-figure-8', 'shanghai-circuit'],
+  LEGEND: ['nurburg-green-hell', 'sarthe-le-mans', 'bathurst'],
 };
 const TIER_LABEL: Record<ChampionshipState['tier'], string> = {
   ROOKIE: '新秀杯 // ROOKIE',
@@ -193,12 +195,30 @@ class GameApp {
   private readonly audio = new SynthAudio();
   private readonly save = new SaveManager();
   private readonly menuScreen = mustGet('screen-menu');
-  private readonly trackListEl = mustGet('track-list');
-  private readonly trackCategoryTabsEl = mustGet('track-category-tabs');
   private readonly carListEl = mustGet('car-list');
+  private readonly carGroupTabsEl = mustGet('car-group-tabs');
+  private readonly vehicleProfileEl = mustGet('vehicle-profile');
+  private readonly garageProfileEl = mustGet('garage-profile');
   private readonly carStatsEl = mustGet('car-stats');
   private readonly menuCoinsEl = mustGet('menu-coins');
-  private readonly menuBestLapEl = mustGet<HTMLElement>('menu-best-lap');
+  private readonly currentTrackThumb = mustGet<HTMLCanvasElement>('current-track-thumb');
+  private readonly currentTrackNameEl = mustGet('current-track-name');
+  private readonly currentTrackMetaEl = mustGet('current-track-meta');
+  private readonly currentTrackRecordEl = mustGet('current-track-record');
+  private readonly currentTrackCardEl = mustGet<HTMLButtonElement>('current-track-card');
+  private readonly worldMapButton = mustGet<HTMLButtonElement>('btn-world-map');
+  private readonly worldMapModal = mustGet('world-map-modal');
+  private readonly worldMapFiltersEl = mustGet('world-map-filters');
+  private readonly worldMapCanvas = mustGet<HTMLCanvasElement>('world-map-canvas');
+  private readonly worldProfileCanvas = mustGet<HTMLCanvasElement>('world-profile-track');
+  private readonly worldProfileContinentEl = mustGet('world-profile-continent');
+  private readonly worldProfileNameEl = mustGet('world-profile-name');
+  private readonly worldProfileCountryEl = mustGet('world-profile-country');
+  private readonly worldProfileTagsEl = mustGet('world-profile-tags');
+  private readonly worldProfileHistoryEl = mustGet('world-profile-history');
+  private readonly worldProfileBestEl = mustGet('world-profile-best');
+  private readonly worldConfirmBtn = mustGet<HTMLButtonElement>('btn-world-confirm');
+  private readonly worldMapCloseBtn = mustGet<HTMLButtonElement>('btn-world-map-close');
   private readonly previewCarEl = mustGet('menu-preview-car');
   private readonly startModeLabel = mustGet('start-mode-label');
   private readonly garageModal = mustGet('garage-modal');
@@ -276,7 +296,8 @@ class GameApp {
   private state: GameState = 'MENU';
   private selectedMode: GameMode = initialMode;
   private selectedTrackId = initialTrack.id;
-  private activeTrackCategory: TrackCategory = initialTrack.category;
+  private mapFilter: 'ALL' | TrackContinent = 'ALL';
+  private mapSelectedTrackId = initialTrack.id;
   private selectedCarId = this.save.selectedCarId;
   private playerPaint = this.save.selectedColor;
   private weather: WeatherType = this.save.weather;
@@ -285,6 +306,7 @@ class GameApp {
   private garagePreviewMesh: CarMesh | null = null;
   private garagePreviewAngle = 0;
   private previewChip: ChipId | null = null;
+  private activeCarGroup: CarGroup = 'STREET';
   private readonly equippedChips = new Set<ChipId>();
   private online: OnlineDuel | null = null;
   private onlineHost = false;
@@ -771,17 +793,39 @@ class GameApp {
       });
     });
 
-    this.trackListEl.addEventListener('click', (event) => {
-      const target = (event.target as HTMLElement).closest<HTMLElement>('.track-card');
-      if (!target || !target.dataset.track) return;
-      this.selectTrack(target.dataset.track);
+    this.currentTrackCardEl.addEventListener('click', () => this.openWorldMap());
+    this.worldMapButton.addEventListener('click', () => this.openWorldMap());
+    this.worldMapCloseBtn.addEventListener('click', () => this.closeWorldMap());
+    document
+      .querySelector<HTMLElement>('[data-close-worldmap]')
+      ?.addEventListener('click', () => this.closeWorldMap());
+    this.worldMapFiltersEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.world-map-filter');
+      const filter = target?.dataset.continent as 'ALL' | TrackContinent | undefined;
+      if (!filter) return;
+      this.mapFilter = filter;
+      this.renderWorldMapFilters();
+      this.drawWorldMap();
     });
-    this.trackCategoryTabsEl.addEventListener('click', (event) => {
-      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.track-category-tab');
-      const category = target?.dataset.category as TrackCategory | undefined;
-      if (category) this.setTrackCategory(category);
+    this.worldMapCanvas.addEventListener('click', (event) => {
+      const rect = this.worldMapCanvas.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const picked = this.pickWorldTrack(x, y);
+      if (picked) this.selectWorldTrack(picked.id);
+    });
+    this.worldConfirmBtn.addEventListener('click', () => {
+      this.selectTrack(this.mapSelectedTrackId);
+      this.closeWorldMap();
     });
 
+    this.carGroupTabsEl.addEventListener('click', (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.car-group-tab');
+      const group = target?.dataset.carGroup as CarGroup | undefined;
+      if (!group) return;
+      this.activeCarGroup = group;
+      this.renderCarCards();
+    });
     this.carListEl.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest<HTMLElement>('.car-card');
       if (!target || !target.dataset.car) return;
@@ -928,8 +972,7 @@ class GameApp {
       button.classList.toggle('active', button.dataset.mode === this.selectedMode);
     });
 
-    const record = this.save.getBestLap(this.selectedTrackId);
-    this.menuBestLapEl.textContent = record ? formatTimeMs(record.timeMs) : '--:--.---';
+    this.renderCurrentTrackCard();
     const rules = MODE_RULES[this.selectedMode];
     this.modeRulesTitleEl.textContent = rules.title;
     const championship = this.save.championship;
@@ -964,7 +1007,6 @@ class GameApp {
       button.classList.toggle('is-active', button.dataset.weather === this.weather);
     });
 
-    this.renderTrackCards();
     this.renderChips();
     this.renderCarCards();
     this.renderCarStats();
@@ -977,56 +1019,236 @@ class GameApp {
     }
   }
 
-  private renderTrackCards(): void {
-    this.trackCategoryTabsEl.innerHTML = TRACK_CATEGORY_ORDER.map((category) => {
-      const active = category === this.activeTrackCategory ? 'is-active' : '';
-      return `<button class="track-category-tab ${active}" type="button" data-category="${category}">${TRACK_CATEGORY_LABELS[category]}</button>`;
-    }).join('');
-
-    const visible = TRACKS.filter((track) => track.category === this.activeTrackCategory);
-    this.trackListEl.innerHTML = visible.map((track) => {
-      const active = track.id === this.selectedTrackId ? 'is-active' : '';
-      const unlocked = this.save.isTrackUnlocked(track.id);
-      const locked = unlocked ? '' : 'is-locked';
-      const ultimate = track.ultimate ? 'is-ultimate' : '';
-      const status = unlocked
-        ? `<span class="track-diff">0${track.difficulty}</span>`
-        : `<span class="track-lock">锁定 · ${track.unlockCost ?? 800} CR</span>`;
-      return `<button class="track-card ${active} ${locked} ${ultimate}" data-track="${track.id}" type="button">
-        <canvas class="track-thumb" width="112" height="76"></canvas>
-        <span class="track-info">
-          <b>${track.ultimate ? '终极挑战 // ' : ''}${track.nameZh ?? trackDisplayName(track)}</b>
-          <em>${track.name} · ${track.laps} 圈</em>
-        </span>
-        ${status}
-      </button>`;
-    }).join('');
-
-    this.trackListEl.querySelectorAll<HTMLElement>('.track-card').forEach((card) => {
-      const trackId = card.dataset.track;
-      const track = TRACKS.find((candidate) => candidate.id === trackId);
-      const canvas = card.querySelector<HTMLCanvasElement>('.track-thumb');
-      if (track && canvas) this.drawTrackThumb(canvas, track);
-    });
+  private renderCurrentTrackCard(): void {
+    const track = getTrackById(this.selectedTrackId);
+    this.currentTrackNameEl.textContent = track.nameZh ?? track.name;
+    this.currentTrackMetaEl.textContent = `${track.country ?? ''} · ${track.laps} 圈 · ${track.tags?.[0] ?? '街头竞速'}`;
+    const record = this.save.getBestLap(track.id);
+    this.currentTrackRecordEl.textContent = `纪录 ${record ? formatTimeMs(record.timeMs) : '--:--.---'}`;
+    this.drawTrackThumb(this.currentTrackThumb, track);
   }
 
-  private setTrackCategory(category: TrackCategory): void {
-    if (this.state !== 'MENU' || category === this.activeTrackCategory) return;
+  private openWorldMap(): void {
+    if (this.state !== 'MENU') return;
     if (this.selectedMode === 'CHAMPIONSHIP') {
       this.showMenuToast('锦标赛赛道由赛程决定 // FIXED BY CHAMPIONSHIP');
       return;
     }
-    this.activeTrackCategory = category;
-    const selected = getTrackById(this.selectedTrackId);
-    if (selected.category !== category) {
-      const candidates = TRACKS.filter((track) => track.category === category);
-      const next = candidates.find((track) => this.save.isTrackUnlocked(track.id));
-      if (next) {
-        this.selectedTrackId = next.id;
-        this.buildSession(next, this.carConfig, this.playerPaint);
+    this.mapSelectedTrackId = this.selectedTrackId;
+    this.mapFilter = 'ALL';
+    this.worldMapModal.classList.remove('is-hidden');
+    this.renderWorldMapFilters();
+    this.drawWorldMap();
+    this.renderWorldTrackProfile(getTrackById(this.mapSelectedTrackId));
+  }
+
+  private closeWorldMap(): void {
+    this.worldMapModal.classList.add('is-hidden');
+  }
+
+  private renderWorldMapFilters(): void {
+    const filters: Array<{ id: 'ALL' | TrackContinent; label: string }> = [
+      { id: 'ALL', label: '全部' },
+      ...TRACK_CONTINENT_ORDER.map((continent) => ({
+        id: continent,
+        label: TRACK_CONTINENT_LABELS[continent],
+      })),
+    ];
+    this.worldMapFiltersEl.innerHTML = filters
+      .map(
+        (filter) =>
+          `<button class="world-map-filter ${filter.id === this.mapFilter ? 'is-active' : ''}" type="button" data-continent="${filter.id}">${filter.label}</button>`,
+      )
+      .join('');
+  }
+
+  private drawWorldMap(): void {
+    const canvas = this.worldMapCanvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(320, Math.floor(rect.width));
+    const height = Math.max(240, Math.floor(rect.height));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const ocean = ctx.createLinearGradient(0, 0, 0, height);
+    ocean.addColorStop(0, '#04101d');
+    ocean.addColorStop(1, '#070517');
+    ctx.fillStyle = ocean;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.08)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 8; i++) {
+      const x = (width / 8) * i;
+      const y = (height / 6) * i;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+
+    const project = (lat: number, lng: number): { x: number; y: number } => ({
+      x: ((lng + 180) / 360) * width,
+      y: ((90 - lat) / 180) * height,
+    });
+    const drawContinent = (points: Array<[number, number]>, fill: string): void => {
+      ctx.beginPath();
+      points.forEach(([lng, lat], index) => {
+        const p = project(lat, lng);
+        if (index === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.5)';
+      ctx.lineWidth = 1.2;
+      ctx.shadowColor = 'rgba(0, 240, 255, 0.35)';
+      ctx.shadowBlur = 12;
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    };
+    drawContinent(
+      [
+        [-168, 66], [-140, 71], [-100, 73], [-62, 60], [-55, 49], [-70, 26],
+        [-98, 18], [-116, 30], [-132, 48], [-158, 56],
+      ],
+      'rgba(18, 56, 75, 0.78)',
+    );
+    drawContinent(
+      [
+        [-80, 11], [-61, 10], [-35, -6], [-45, -25], [-54, -39], [-69, -55],
+        [-78, -34], [-82, -10],
+      ],
+      'rgba(18, 56, 75, 0.78)',
+    );
+    drawContinent(
+      [
+        [-10, 36], [0, 58], [22, 70], [48, 62], [56, 48], [38, 40], [18, 35],
+      ],
+      'rgba(18, 56, 75, 0.78)',
+    );
+    drawContinent(
+      [
+        [-18, 35], [8, 37], [34, 31], [46, 12], [35, -14], [18, -35], [1, -30],
+        [-15, -2],
+      ],
+      'rgba(18, 56, 75, 0.78)',
+    );
+    drawContinent(
+      [
+        [28, 70], [90, 76], [148, 67], [180, 50], [145, 10], [112, 1],
+        [76, 8], [55, 24], [40, 40],
+      ],
+      'rgba(18, 56, 75, 0.78)',
+    );
+    drawContinent(
+      [
+        [112, -10], [150, -9], [156, -37], [132, -46], [114, -28],
+      ],
+      'rgba(18, 56, 75, 0.78)',
+    );
+    drawContinent(
+      [
+        [-180, -62], [-120, -60], [-60, -64], [0, -60], [60, -64], [120, -60],
+        [180, -62], [180, -90], [-180, -90],
+      ],
+      'rgba(40, 78, 92, 0.64)',
+    );
+
+    const palette: Record<TrackContinent, string> = {
+      EUROPE: '#5ee7ff',
+      ASIA: '#ffd36a',
+      NORTH_AMERICA: '#ff6aa2',
+      SOUTH_AMERICA: '#9bff6a',
+      OCEANIA: '#c98bff',
+      AFRICA: '#ff9b4d',
+      ANTARCTICA: '#c8fbff',
+    };
+    const visible = this.mapFilter === 'ALL'
+      ? TRACKS
+      : TRACKS.filter((track) => track.continent === this.mapFilter);
+    for (const track of visible) {
+      if (!track.location) continue;
+      const point = project(track.location.lat, track.location.lng);
+      const color = palette[track.continent ?? 'EUROPE'];
+      const selected = track.id === this.mapSelectedTrackId;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, selected ? 8 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = selected ? 24 : 12;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      if (selected) {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 13, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.font = '600 13px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(track.nameZh ?? track.name, point.x, point.y - 20);
       }
     }
-    this.renderMenu();
+    this.worldMapCanvas.dataset.width = String(width);
+    this.worldMapCanvas.dataset.height = String(height);
+  }
+
+  private pickWorldTrack(x: number, y: number): TrackConfig | null {
+    const width = Number(this.worldMapCanvas.dataset.width ?? this.worldMapCanvas.clientWidth);
+    const height = Number(this.worldMapCanvas.dataset.height ?? this.worldMapCanvas.clientHeight);
+    const visible = this.mapFilter === 'ALL'
+      ? TRACKS
+      : TRACKS.filter((track) => track.continent === this.mapFilter);
+    let best: TrackConfig | null = null;
+    let bestDistance = 20;
+    for (const track of visible) {
+      if (!track.location) continue;
+      const px = ((track.location.lng + 180) / 360) * width;
+      const py = ((90 - track.location.lat) / 180) * height;
+      const distance = Math.hypot(px - x, py - y);
+      if (distance < bestDistance) {
+        best = track;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  private selectWorldTrack(trackId: string): void {
+    const track = getTrackById(trackId);
+    this.mapSelectedTrackId = track.id;
+    this.renderWorldTrackProfile(track);
+    this.drawWorldMap();
+  }
+
+  private renderWorldTrackProfile(track: TrackConfig): void {
+    this.worldProfileNameEl.textContent = track.nameZh ?? track.name;
+    this.worldProfileContinentEl.textContent = track.continent
+      ? TRACK_CONTINENT_LABELS[track.continent]
+      : '世界赛道';
+    this.worldProfileCountryEl.textContent = track.country ?? '--';
+    this.worldProfileTagsEl.innerHTML = (track.tags ?? [])
+      .map((tag) => `<span>${tag}</span>`)
+      .join('');
+    this.worldProfileHistoryEl.textContent = track.history ?? '';
+    const record = this.save.getBestLap(track.id);
+    this.worldProfileBestEl.textContent = record ? formatTimeMs(record.timeMs) : '--:--.---';
+    this.worldConfirmBtn.classList.toggle('is-current', track.id === this.selectedTrackId);
+    this.worldConfirmBtn.querySelector('.btn-label')!.textContent =
+      track.id === this.selectedTrackId ? '当前已选择' : '确认选择此赛道';
+    this.drawTrackThumb(this.worldProfileCanvas, track);
   }
 
   private getTrackPath(track: TrackConfig): TrackPath {
@@ -1041,9 +1263,9 @@ class GameApp {
   private drawTrackThumb(canvas: HTMLCanvasElement, track: TrackConfig): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const width = 56;
-    const height = 38;
-    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = '#05070f';
     ctx.fillRect(0, 0, width, height);
@@ -1060,7 +1282,7 @@ class GameApp {
       minZ = Math.min(minZ, point.z);
       maxZ = Math.max(maxZ, point.z);
     }
-    const pad = 5;
+    const pad = Math.max(8, Math.round(Math.min(width, height) * 0.08));
     const scale = Math.min(
       (width - pad * 2) / Math.max(1, maxX - minX),
       (height - pad * 2) / Math.max(1, maxZ - minZ),
@@ -1080,12 +1302,12 @@ class GameApp {
     });
     ctx.closePath();
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = Math.max(4, width * 0.03);
     ctx.stroke();
     ctx.strokeStyle = track.neonColor;
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = Math.max(1.4, width * 0.008);
     ctx.shadowColor = track.neonColor;
-    ctx.shadowBlur = 4;
+    ctx.shadowBlur = Math.max(5, width * 0.03);
     ctx.stroke();
     ctx.shadowBlur = 0;
 
@@ -1108,8 +1330,14 @@ class GameApp {
   }
 
   private renderCarCards(): void {
+    this.carGroupTabsEl.innerHTML = CAR_GROUP_ORDER.map((group) => {
+      const active = group === this.activeCarGroup ? 'is-active' : '';
+      return `<button class="car-group-tab ${active}" type="button" data-car-group="${group}">${CAR_GROUP_LABELS[group]}</button>`;
+    }).join('');
     this.carListEl.innerHTML = CARS.filter(
-      (car) => !car.hidden || this.save.isCarUnlocked(car.id),
+      (car) =>
+        car.group === this.activeCarGroup &&
+        (!car.hidden || this.save.isCarUnlocked(car.id)),
     ).map((car) => {
       const unlocked = this.save.isCarUnlocked(car.id);
       const selected = car.id === this.selectedCarId;
@@ -1130,6 +1358,22 @@ class GameApp {
         <span class="car-state">${state}</span>
       </button>`;
     }).join('');
+    this.renderVehicleProfile(this.carConfig, this.vehicleProfileEl);
+  }
+
+  private renderVehicleProfile(
+    car: CarConfig,
+    target: HTMLElement,
+  ): void {
+    target.innerHTML = `
+      <div class="vehicle-profile-head">
+        <span>车辆档案 // VEHICLE PROFILE</span>
+        <em>${CAR_GROUP_LABELS[car.group]}</em>
+      </div>
+      <div class="vehicle-profile-badge">${car.advantageTag}</div>
+      <p>${car.description}</p>
+      <div class="vehicle-profile-rec">推荐赛道 · ${car.recommendedTracks.join(' · ')}</div>
+    `;
   }
 
   private renderCarStats(): void {
@@ -1182,7 +1426,6 @@ class GameApp {
     const track = getTrackById(this.championshipTrackId());
     if (this.selectedTrackId !== track.id) {
       this.selectedTrackId = track.id;
-      this.activeTrackCategory = track.category;
       this.buildSession(track, this.carConfig, this.playerPaint);
     }
   }
@@ -1227,7 +1470,7 @@ class GameApp {
         next.currentRound = 0;
         next.standings = {};
       } else {
-        this.save.unlockCar('apex-proto');
+        this.save.grantCar('apex-proto');
         result.championshipUnlocked = true;
         next.currentRound = 0;
         next.standings = {};
@@ -1415,7 +1658,6 @@ class GameApp {
       this.showMenuToast(`${track.nameZh ?? track.name} 已解锁 // TRACK UNLOCKED`);
     }
     this.selectedTrackId = track.id;
-    this.activeTrackCategory = track.category;
     this.buildSession(track, this.carConfig, this.playerPaint);
     this.renderMenu();
   }
@@ -1424,6 +1666,7 @@ class GameApp {
     if (this.state !== 'MENU' || !this.save.isCarUnlocked(carId)) return;
     if (carId === this.selectedCarId) return;
     const car = getCarById(carId);
+    this.activeCarGroup = car.group;
     this.save.setSelectedCar(car.id);
     this.buildSession(this.trackConfig, car, this.playerPaint);
     this.renderMenu();
@@ -1566,6 +1809,7 @@ class GameApp {
       <div class="garage-stat"><span>操控</span><b>${stats.handling.toFixed(2)}</b></div>
       <div class="garage-stat"><span>漂移</span><b>${stats.driftFactor.toFixed(2)}</b></div>
     `;
+    this.renderVehicleProfile(car, this.garageProfileEl);
 
     this.underglowSwatchesEl.innerHTML = UNDERGLOW_PRESETS.map(({ value, label }) => {
       const active = value === visual.underglowColor ? 'is-active' : '';
@@ -2151,7 +2395,6 @@ class GameApp {
     const trackChanged = this.trackConfig?.id !== track.id;
     const weatherChanged = this.weather !== config.weather;
     this.selectedTrackId = track.id;
-    this.activeTrackCategory = track.category;
     this.weather = config.weather;
     this.save.setWeather(config.weather);
     if (trackChanged || weatherChanged || !this.trackView) {

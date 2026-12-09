@@ -172,6 +172,42 @@
         </div>
       </div>
 
+      <div id="world-map-modal" class="world-map-modal is-hidden">
+        <div class="world-map-backdrop" data-close-worldmap></div>
+        <div class="world-map-shell">
+          <header class="world-map-header">
+            <div>
+              <div class="online-kicker">WORLD TOUR // 2087</div>
+              <h2>七大洲世界赛道地图 <span>// WORLD MAP</span></h2>
+              <p>18 条传奇赛道 · 点击坐标或大洲筛选查看赛道档案</p>
+            </div>
+            <button id="btn-world-map-close" class="icon-close" type="button" aria-label="关闭世界地图 / Close world map">✕</button>
+          </header>
+          <div id="world-map-filters" class="world-map-filters"></div>
+          <div class="world-map-body">
+            <div class="world-map-canvas-wrap">
+              <canvas id="world-map-canvas"></canvas>
+            </div>
+            <aside class="world-track-profile">
+              <canvas id="world-profile-track" class="world-profile-track" width="420" height="250"></canvas>
+              <div class="world-profile-heading">
+                <div>
+                  <span id="world-profile-continent">欧洲</span>
+                  <h3 id="world-profile-name">蒙扎国家赛车场</h3>
+                </div>
+                <em id="world-profile-country">意大利</em>
+              </div>
+              <div id="world-profile-tags" class="world-profile-tags"></div>
+              <p id="world-profile-history" class="world-profile-history"></p>
+              <div class="world-profile-best">历史最佳圈速 <b id="world-profile-best">--:--.---</b></div>
+              <button id="btn-world-confirm" class="primary-btn world-confirm" type="button">
+                <span class="btn-label">确认选择此赛道</span>
+              </button>
+            </aside>
+          </div>
+        </div>
+      </div>
+
       <div id="online-modal" class="online-modal is-hidden">
         <div class="online-backdrop" data-close-online></div>
         <div class="online-card">
@@ -264,13 +300,16 @@
                 <button class="mode-btn" type="button" data-mode="SPLIT_SCREEN">双人分屏</button>
                 <button class="mode-btn" type="button" data-mode="ONLINE_1V1">跨屏联机</button>
               </div>
-              <div class="lobby-label">赛道 // CIRCUIT</div>
-              <div id="track-category-tabs" class="track-category-tabs"></div>
-              <div id="track-list" class="track-list"></div>
-              <div class="lobby-record">
-                <span>赛道纪录 // TRACK RECORD</span>
-                <b id="menu-best-lap">--:--.---</b>
-              </div>
+              <div class="lobby-label">当前赛道 // CURRENT CIRCUIT</div>
+              <button id="current-track-card" class="current-track-card" type="button">
+                <canvas id="current-track-thumb" class="current-track-thumb" width="140" height="92"></canvas>
+                <span class="current-track-copy">
+                  <b id="current-track-name">蒙扎国家赛车场</b>
+                  <em id="current-track-meta">意大利 · 2 圈</em>
+                  <span id="current-track-record">纪录 --:--.---</span>
+                </span>
+              </button>
+              <button id="btn-world-map" class="world-map-open" type="button">打开七大洲世界地图</button>
               <button id="btn-ghost" class="ghost-toggle" type="button" aria-pressed="true">
                 <span class="ghost-toggle-dot"></span>
                 <span class="ghost-toggle-copy">
@@ -293,7 +332,9 @@
 
             <section class="lobby-panel lobby-machine">
               <div class="lobby-title"><span>车辆选择 // MACHINE SELECT</span><em>02</em></div>
+              <div id="car-group-tabs" class="car-group-tabs"></div>
               <div id="car-list" class="car-list"></div>
+              <div id="vehicle-profile" class="vehicle-profile"></div>
               <div id="car-stats" class="car-stats"></div>
             </section>
           </div>
@@ -356,6 +397,7 @@
                 </button>
               </div>
               <div id="garage-stats" class="garage-stats"></div>
+              <div id="garage-profile" class="vehicle-profile garage-profile"></div>
               <div class="garage-section">
                 <div class="lobby-label">涂装 // PAINT</div>
                 <div id="paint-swatches" class="paint-swatches"></div>

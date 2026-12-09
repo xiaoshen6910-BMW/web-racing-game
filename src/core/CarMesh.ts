@@ -538,6 +538,11 @@ interface ModelSpec {
   engineGlass?: boolean;
   sideblade?: boolean;
   sideIntakes?: 'twin' | 'single' | 'large';
+  form?: 'wagon' | 'rally' | 'truck' | 'offroad' | 'buggy' | 'formula' | 'lmp' | 'hyper';
+  rideHeight?: number;
+  wheelRadius?: number;
+  wheelWidth?: number;
+  noWing?: boolean;
   wing:
     | 'supra'
     | 'nsx'
@@ -550,7 +555,9 @@ interface ModelSpec {
     | 'rx7'
     | 'huayra'
     | 'jesko'
-    | 'chiron';
+    | 'chiron'
+    | 'f1'
+    | 'lmp';
 }
 
 const MODEL_SPECS: Record<CarModelId, ModelSpec> = {
@@ -836,6 +843,238 @@ const MODEL_SPECS: Record<CarModelId, ModelSpec> = {
       [2.4, 0.4],
     ],
   },
+  'rs6-avant': {
+    nose: 2.42,
+    tail: -2.52,
+    bodyWidth: 1.96,
+    trackWidth: 0.95,
+    frontAxle: 1.5,
+    rearAxle: -1.45,
+    smooth: true,
+    form: 'wagon',
+    wing: 'duck',
+    top: [
+      [-2.52, 0.92],
+      [-2.1, 1.06],
+      [-1.45, 1.14],
+      [-0.7, 1.17],
+      [0.0, 1.16],
+      [0.55, 1.08],
+      [1.05, 0.96],
+      [1.6, 0.84],
+      [2.0, 0.7],
+      [2.42, 0.44],
+    ],
+  },
+  'wrx-rally': {
+    nose: 2.32,
+    tail: -2.25,
+    bodyWidth: 1.94,
+    trackWidth: 0.98,
+    frontAxle: 1.4,
+    rearAxle: -1.36,
+    smooth: false,
+    form: 'rally',
+    wheelRadius: 0.4,
+    wheelWidth: 0.4,
+    sideIntakes: 'single',
+    wing: 'dtm',
+    top: [
+      [-2.25, 0.86],
+      [-1.9, 0.96],
+      [-1.35, 1.05],
+      [-0.75, 1.22],
+      [-0.15, 1.24],
+      [0.35, 1.16],
+      [0.85, 1.02],
+      [1.4, 0.92],
+      [1.9, 0.82],
+      [2.32, 0.56],
+    ],
+  },
+  'baja-truck': {
+    nose: 2.5,
+    tail: -2.55,
+    bodyWidth: 2.08,
+    trackWidth: 1.06,
+    frontAxle: 1.55,
+    rearAxle: -1.5,
+    smooth: false,
+    form: 'truck',
+    rideHeight: 0.24,
+    wheelRadius: 0.53,
+    wheelWidth: 0.5,
+    wing: 'svj',
+    top: [
+      [-2.55, 1.02],
+      [-2.1, 1.02],
+      [-1.4, 1.08],
+      [-0.8, 1.28],
+      [-0.2, 1.3],
+      [0.4, 1.18],
+      [0.95, 1.02],
+      [1.5, 0.96],
+      [2.0, 0.88],
+      [2.5, 0.64],
+    ],
+  },
+  'g63-offroad': {
+    nose: 2.38,
+    tail: -2.42,
+    bodyWidth: 2.08,
+    trackWidth: 1.04,
+    frontAxle: 1.5,
+    rearAxle: -1.46,
+    smooth: false,
+    roofBlack: false,
+    form: 'offroad',
+    rideHeight: 0.26,
+    wheelRadius: 0.52,
+    wheelWidth: 0.48,
+    noWing: true,
+    wing: 'active',
+    top: [
+      [-2.42, 1.1],
+      [-2.1, 1.2],
+      [-1.4, 1.24],
+      [-0.65, 1.3],
+      [0.0, 1.3],
+      [0.65, 1.28],
+      [1.1, 1.14],
+      [1.55, 1.05],
+      [2.05, 0.95],
+      [2.38, 0.74],
+    ],
+  },
+  'dakar-buggy': {
+    nose: 2.32,
+    tail: -2.2,
+    bodyWidth: 1.9,
+    trackWidth: 1.12,
+    frontAxle: 1.52,
+    rearAxle: -1.45,
+    smooth: false,
+    form: 'buggy',
+    rideHeight: 0.3,
+    wheelRadius: 0.55,
+    wheelWidth: 0.5,
+    wing: 'svj',
+    top: [
+      [-2.2, 0.8],
+      [-1.65, 0.86],
+      [-1.0, 0.95],
+      [-0.3, 1.1],
+      [0.2, 1.12],
+      [0.75, 0.96],
+      [1.3, 0.75],
+      [1.85, 0.62],
+      [2.32, 0.46],
+    ],
+  },
+  'f1-veloce': {
+    nose: 2.72,
+    tail: -2.45,
+    bodyWidth: 0.82,
+    trackWidth: 1.1,
+    frontAxle: 1.6,
+    rearAxle: -1.48,
+    smooth: true,
+    roofBlack: true,
+    form: 'formula',
+    wheelRadius: 0.46,
+    wheelWidth: 0.42,
+    wing: 'f1',
+    top: [
+      [-2.45, 0.55],
+      [-1.8, 0.58],
+      [-1.0, 0.64],
+      [-0.35, 0.76],
+      [0.15, 0.82],
+      [0.6, 0.72],
+      [1.2, 0.58],
+      [1.8, 0.48],
+      [2.25, 0.4],
+      [2.72, 0.3],
+    ],
+  },
+  'f1-legend': {
+    nose: 2.55,
+    tail: -2.35,
+    bodyWidth: 0.76,
+    trackWidth: 1.06,
+    frontAxle: 1.52,
+    rearAxle: -1.42,
+    smooth: false,
+    form: 'formula',
+    wheelRadius: 0.43,
+    wheelWidth: 0.38,
+    wing: 'f1',
+    top: [
+      [-2.35, 0.52],
+      [-1.75, 0.54],
+      [-1.05, 0.6],
+      [-0.4, 0.7],
+      [0.05, 0.76],
+      [0.55, 0.66],
+      [1.15, 0.52],
+      [1.7, 0.44],
+      [2.1, 0.36],
+      [2.55, 0.26],
+    ],
+  },
+  'apex-lmp': {
+    nose: 2.58,
+    tail: -2.5,
+    bodyWidth: 1.14,
+    trackWidth: 1.02,
+    frontAxle: 1.55,
+    rearAxle: -1.5,
+    smooth: true,
+    engineGlass: true,
+    form: 'lmp',
+    wheelRadius: 0.4,
+    wheelWidth: 0.38,
+    wing: 'lmp',
+    top: [
+      [-2.5, 0.55],
+      [-2.0, 0.62],
+      [-1.35, 0.72],
+      [-0.7, 0.84],
+      [-0.1, 0.9],
+      [0.5, 0.82],
+      [1.1, 0.7],
+      [1.7, 0.58],
+      [2.2, 0.46],
+      [2.58, 0.3],
+    ],
+  },
+  'valkyrie-amr': {
+    nose: 2.55,
+    tail: -2.4,
+    bodyWidth: 2.0,
+    trackWidth: 1.0,
+    frontAxle: 1.5,
+    rearAxle: -1.44,
+    smooth: true,
+    engineGlass: true,
+    form: 'hyper',
+    wheelRadius: 0.4,
+    wheelWidth: 0.39,
+    sideIntakes: 'large',
+    wing: 'svj',
+    top: [
+      [-2.4, 0.72],
+      [-1.95, 0.84],
+      [-1.3, 0.95],
+      [-0.72, 1.03],
+      [-0.12, 1.07],
+      [0.45, 1.0],
+      [1.0, 0.85],
+      [1.55, 0.72],
+      [2.0, 0.6],
+      [2.55, 0.36],
+    ],
+  },
 };
 
 function sampleTopProfile(top: [number, number][], z: number): number {
@@ -1090,7 +1329,8 @@ export class CarMesh {
   private readonly flameGlows: THREE.Sprite[] = [];
   private readonly neonTrailMeshes: THREE.Mesh[] = [];
   private readonly neonTrailMaterials: THREE.MeshBasicMaterial[] = [];
-  private readonly wheelRadius = 0.37;
+  private wheelRadius = 0.37;
+  private wheelWidth = 0.34;
   private trackWidth = 0.88;
   private bodyHalfWidth = 0.9;
   private front = 2.225;
@@ -1177,6 +1417,9 @@ export class CarMesh {
     const spec = MODEL_SPECS[this.config.model] ?? MODEL_SPECS['supra-98'];
     const bodyWidth = spec.bodyWidth;
     this.style = this.config.model;
+    this.wheelRadius = spec.wheelRadius ?? 0.37;
+    this.wheelWidth = spec.wheelWidth ?? 0.34;
+    this.bodyGroup.position.y = spec.rideHeight ?? 0;
     this.front = spec.nose;
     this.rear = spec.tail;
     this.bodyHalfWidth = bodyWidth / 2 + 0.06;
@@ -1302,10 +1545,12 @@ export class CarMesh {
     }
 
     // ---- Lofted glass canopy + A/B/C pillars ---------------------
-    this.buildCanopy(spec, roofY, glassMat, carbonMat);
+    if (spec.form !== 'formula' && spec.form !== 'buggy') {
+      this.buildCanopy(spec, roofY, glassMat, carbonMat);
+    }
 
     // ---- Wipers + bonnet louvres --------------------------------
-    if (this.detail === 'full') {
+    if (this.detail === 'full' && spec.form !== 'formula' && spec.form !== 'buggy') {
       if (this.style === 'jesko-abs') {
         const wiper = this.addBox(0.04, 0.02, 0.98, 0, roofY * 0.82, 0.4, carbonMat);
         wiper.rotation.z = 0.2;
@@ -1472,7 +1717,7 @@ export class CarMesh {
     }
 
     // ---- Model-specific rear wing --------------------------------
-    this.buildWing(spec, bodyWidth, carbonMat, accentMat);
+    if (!spec.noWing) this.buildWing(spec, bodyWidth, carbonMat, accentMat);
 
     // ---- Mirrors -------------------------------------------------
     if (this.detail === 'full') {
@@ -1489,6 +1734,20 @@ export class CarMesh {
     this.addWheel(this.trackWidth, axleFront, tireMat, rimMat, caliperMat, discMat, true);
     this.addWheel(-this.trackWidth, axleRear, tireMat, rimMat, caliperMat, discMat, false);
     this.addWheel(this.trackWidth, axleRear, tireMat, rimMat, caliperMat, discMat, false);
+
+    this.buildGroupFeatures(
+      spec,
+      bodyWidth,
+      front,
+      tail,
+      roofY,
+      axleFront,
+      axleRear,
+      bodyMat,
+      carbonMat,
+      accentMat,
+      glassMat,
+    );
 
     if (this.widebodyKit) {
       // Aggressive flare kit: wider arches, side blades and a deeper splitter.
@@ -1546,6 +1805,7 @@ export class CarMesh {
         side: THREE.DoubleSide,
       }),
     );
+    if (spec.form !== 'formula' && spec.form !== 'buggy') {
     for (const side of [-1, 1] as const) {
       for (const axle of [axleFront, axleRear]) {
         const well = new THREE.Mesh(
@@ -1566,6 +1826,7 @@ export class CarMesh {
         fender.position.set(side * (this.bodyHalfWidth - 0.02), 0.455, axle);
         this.bodyGroup.add(fender);
       }
+    }
     }
 
     // ---- Underglow ------------------------------------------------
@@ -1595,6 +1856,151 @@ export class CarMesh {
     this.setHeadlights(this.headlights);
 
     this.addExhaustFlames(accentColor);
+  }
+
+  private buildGroupFeatures(
+    spec: ModelSpec,
+    bodyWidth: number,
+    front: number,
+    tail: number,
+    roofY: number,
+    axleFront: number,
+    axleRear: number,
+    body: THREE.Material,
+    carbon: THREE.Material,
+    accent: THREE.Material,
+    glass: THREE.Material,
+  ): void {
+    const half = this.bodyHalfWidth;
+    if (spec.form === 'wagon') {
+      for (const side of [-1, 1]) {
+        this.addBox(0.06, 0.05, 2.65, side * half * 0.72, roofY + 0.04, -0.55, carbon);
+      }
+      this.addBox(1.15, 0.08, 0.12, 0, roofY * 0.72 + 0.08, tail + 0.12, carbon);
+      this.addBox(1.35, 0.025, 0.05, 0, roofY * 0.72 + 0.15, tail + 0.16, accent);
+    } else if (spec.form === 'rally') {
+      this.addBox(0.58, 0.12, 0.64, 0, roofY + 0.06, 0.2, carbon);
+      this.addBox(0.42, 0.08, 0.28, 0, roofY + 0.16, 0.2, body);
+      for (const side of [-1, 1]) {
+        this.addBox(0.44, 0.08, 0.08, side * 0.55, 0.58, front - 0.05, carbon);
+        this.addBox(0.32, 0.06, 0.06, side * 0.55, 0.58, front - 0.1, accent);
+        this.addBox(0.28, 0.2, 0.08, side * 0.75, 0.22, axleRear + 0.25, carbon);
+      }
+    } else if (spec.form === 'truck') {
+      const bedY = 1.02;
+      this.addBox(bodyWidth * 0.86, 0.1, 1.45, 0, bedY, tail + 0.75, carbon);
+      for (const side of [-1, 1]) {
+        this.addBox(0.08, 0.3, 1.55, side * (half - 0.08), bedY + 0.16, tail + 0.75, carbon);
+        this.addBox(0.07, 0.62, 0.08, side * (half - 0.22), bedY + 0.42, tail + 1.38, carbon);
+      }
+      this.addBox(bodyWidth * 0.7, 0.06, 0.08, 0, bedY + 0.72, tail + 1.38, carbon);
+      const spare = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(0.35, 0.35, 0.18, 18)),
+        carbon,
+      );
+      spare.rotation.x = Math.PI / 2;
+      spare.position.set(0, 0.72, tail - 0.16);
+      this.bodyGroup.add(spare);
+      for (let i = 0; i < 3; i++) {
+        this.addBox(0.035, 0.22, 0.035, -0.22 + i * 0.22, 0.9, tail - 0.18, accent);
+      }
+    } else if (spec.form === 'offroad') {
+      for (let i = 0; i < 5; i++) {
+        this.addBox(0.22, 0.08, 0.08, -0.62 + i * 0.31, roofY + 0.18, 0.25, accent);
+      }
+      this.addBox(1.55, 0.08, 0.08, 0, roofY + 0.1, 0.25, carbon);
+      const spare = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(0.36, 0.36, 0.18, 18)),
+        carbon,
+      );
+      spare.rotation.x = Math.PI / 2;
+      spare.position.set(0, 0.85, tail - 0.2);
+      this.bodyGroup.add(spare);
+      this.addBox(1.15, 0.08, 0.25, 0, 0.48, front - 0.02, carbon);
+      for (const side of [-1, 1]) {
+        this.addBox(0.06, 0.4, 0.06, side * 0.5, 0.62, front, carbon);
+      }
+    } else if (spec.form === 'buggy') {
+      for (const side of [-1, 1]) {
+        this.addBox(0.055, 1.05, 0.06, side * (half - 0.08), 0.75, -0.2, carbon);
+        this.addBox(0.055, 0.06, 1.35, side * (half - 0.08), 1.25, -0.05, carbon);
+        this.addBox(0.055, 0.55, 0.05, side * (half - 0.08), 0.62, -1.0, carbon);
+      }
+      this.addBox(bodyWidth * 0.82, 0.06, 0.06, 0, 1.25, -0.65, carbon);
+      this.addBox(0.06, 0.65, 0.06, 0, 0.9, -1.35, carbon);
+    }
+    if (spec.form === 'truck' || spec.form === 'offroad' || spec.form === 'buggy') {
+      const coilMaterial = this.material(
+        new THREE.MeshStandardMaterial({
+          color: '#d9b23c',
+          metalness: 0.8,
+          roughness: 0.28,
+        }),
+      );
+      for (const side of [-1, 1]) {
+        for (const axle of [axleFront, axleRear]) {
+          for (let coil = 0; coil < 5; coil++) {
+            const spring = new THREE.Mesh(
+              this.track(new THREE.TorusGeometry(0.085, 0.016, 6, 14)),
+              coilMaterial,
+            );
+            spring.rotation.x = Math.PI / 2;
+            spring.position.set(
+              side * (this.trackWidth - 0.18),
+              0.26 + coil * 0.065,
+              axle,
+            );
+            this.bodyGroup.add(spring);
+          }
+        }
+      }
+    }
+    if (spec.form === 'formula') {
+      // Front wing + endplates.
+      this.addBox(2.05, 0.035, 0.3, 0, 0.22, front + 0.02, carbon);
+      this.addBox(1.82, 0.025, 0.18, 0, 0.3, front - 0.05, carbon);
+      for (const side of [-1, 1]) {
+        this.addBox(0.035, 0.25, 0.42, side * 1.02, 0.22, front + 0.02, carbon);
+        // Sidepod and exposed suspension arms.
+        this.addBox(0.3, 0.28, 1.0, side * 0.52, 0.46, -0.05, body);
+        this.addBox(0.04, 0.04, 0.72, side * (this.trackWidth - 0.2), 0.34, axleFront, carbon);
+        this.addBox(0.04, 0.04, 0.72, side * (this.trackWidth - 0.2), 0.34, axleRear, carbon);
+      }
+      // Airbox, cockpit rim and Halo.
+      this.addBox(0.36, 0.42, 0.58, 0, roofY + 0.28, -0.42, body);
+      this.addBox(0.3, 0.1, 0.3, 0, roofY + 0.52, -0.42, carbon);
+      const halo = new THREE.Mesh(
+        this.track(new THREE.TorusGeometry(0.39, 0.035, 8, 24, Math.PI)),
+        carbon,
+      );
+      halo.rotation.x = Math.PI / 2;
+      halo.rotation.z = Math.PI;
+      halo.position.set(0, 0.92, -0.05);
+      this.bodyGroup.add(halo);
+      // Double rear wing.
+      for (const side of [-1, 1]) {
+        this.addBox(0.06, 0.52, 0.44, side * 0.58, 1.08, tail + 0.18, carbon);
+      }
+      this.addBox(1.34, 0.04, 0.38, 0, 1.08, tail + 0.18, carbon);
+      this.addBox(1.2, 0.035, 0.32, 0, 1.36, tail + 0.1, carbon);
+    } else if (spec.form === 'lmp') {
+      for (const side of [-1, 1]) {
+        this.addBox(0.28, 0.22, 1.0, side * 0.55, 0.46, 0.85, body);
+        this.addBox(0.24, 0.2, 1.0, side * 0.55, 0.44, -0.85, body);
+      }
+      this.addBox(1.7, 0.26, 0.5, 0, 0.3, front - 0.12, carbon);
+      this.addBox(1.9, 0.04, 0.45, 0, 1.18, tail + 0.2, carbon);
+      for (const side of [-1, 1]) {
+        this.addBox(0.05, 0.45, 0.46, side * 0.94, 1.08, tail + 0.2, carbon);
+      }
+      this.addBox(0.32, 0.1, 0.8, 0, roofY + 0.02, -0.8, glass);
+    } else if (spec.form === 'hyper') {
+      for (const side of [-1, 1]) {
+        const fin = this.addBox(0.035, 0.34, 0.7, side * (half + 0.04), 0.62, tail + 0.55, carbon);
+        fin.rotation.z = side * 0.08;
+      }
+      this.addBox(0.06, 0.28, 0.6, 0, 0.92, tail + 0.5, carbon);
+    }
   }
 
   private buildCanopy(
@@ -1952,12 +2358,14 @@ export class CarMesh {
         break;
       }
       case 'chiron-ss': {
-        this.addBox(1.72, 0.11, 0.055, 0, 0.34, z, carbon);
+        // Recess the four-lamp signature into the nose so no sharp LED box
+        // protrudes through the front bodywork.
+        this.addBox(1.72, 0.11, 0.04, 0, 0.34, z - 0.025, carbon);
         for (const side of [-1, 1]) {
-          this.addBox(0.4, 0.026, 0.03, side * 0.55, 0.63, z, headlight);
-          this.addBox(0.03, 0.24, 0.03, side * 0.79, 0.63, z, headlight);
-          this.addBox(0.025, 0.24, 0.03, side * 0.73, 0.6, z - 0.005, accent);
-          this.addRoundLamp(side * 0.54, 0.57, z - 0.02, 0.06, carbon, headlight);
+          this.addBox(0.38, 0.024, 0.016, side * 0.55, 0.62, z - 0.02, headlight);
+          this.addBox(0.026, 0.19, 0.016, side * 0.76, 0.61, z - 0.025, headlight);
+          this.addBox(0.022, 0.18, 0.014, side * 0.71, 0.58, z - 0.035, accent);
+          this.addRoundLamp(side * 0.54, 0.56, z - 0.04, 0.055, carbon, headlight);
         }
         break;
       }
@@ -2535,19 +2943,19 @@ export class CarMesh {
 
     if (this.detail === 'simple') {
       const tire = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(this.wheelRadius, this.wheelRadius, 0.32, 20)),
+        this.track(new THREE.CylinderGeometry(this.wheelRadius, this.wheelRadius, this.wheelWidth, 20)),
         tireMaterial,
       );
       tire.rotation.z = Math.PI / 2;
       spinGroup.add(tire);
       const rim = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(0.2, 0.2, 0.335, 14)),
+        this.track(new THREE.CylinderGeometry(0.2, 0.2, this.wheelWidth + 0.015, 14)),
         rimMaterial,
       );
       rim.rotation.z = Math.PI / 2;
       spinGroup.add(rim);
       const hub = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(0.055, 0.055, 0.35, 8)),
+        this.track(new THREE.CylinderGeometry(0.055, 0.055, this.wheelWidth + 0.03, 8)),
         rimMaterial,
       );
       hub.rotation.z = Math.PI / 2;
@@ -2562,7 +2970,7 @@ export class CarMesh {
       // Open tread + sidewall rings expose the deep-dish barrel, brake disc
       // and coloured caliper.
       const tread = new THREE.Mesh(
-        this.track(new THREE.CylinderGeometry(this.wheelRadius, this.wheelRadius, 0.34, 26, 1, true)),
+        this.track(new THREE.CylinderGeometry(this.wheelRadius, this.wheelRadius, this.wheelWidth, 26, 1, true)),
         tireMaterial,
       );
       tread.rotation.z = Math.PI / 2;
@@ -2573,8 +2981,25 @@ export class CarMesh {
           tireMaterial,
         );
         sidewall.rotation.y = Math.PI / 2;
-        sidewall.position.x = sideSign * 0.16;
+        sidewall.position.x = sideSign * this.wheelWidth * 0.47;
         spinGroup.add(sidewall);
+      }
+
+      if (this.config.group === 'OFFROAD') {
+        for (let treadIndex = 0; treadIndex < 16; treadIndex++) {
+          const angle = (treadIndex / 16) * Math.PI * 2;
+          const block = new THREE.Mesh(
+            this.track(new THREE.BoxGeometry(0.052, 0.075, this.wheelWidth * 0.92)),
+            tireMaterial,
+          );
+          block.position.set(
+            0,
+            Math.cos(angle) * (this.wheelRadius + 0.005),
+            Math.sin(angle) * (this.wheelRadius + 0.005),
+          );
+          block.rotation.x = angle;
+          spinGroup.add(block);
+        }
       }
 
       const barrel = new THREE.Mesh(
@@ -2597,7 +3022,7 @@ export class CarMesh {
         rimMaterial,
       );
       rimRing.rotation.y = Math.PI / 2;
-      rimRing.position.x = outward * 0.195;
+      rimRing.position.x = outward * this.wheelWidth * 0.57;
       spinGroup.add(rimRing);
 
       const accentRing = new THREE.Mesh(

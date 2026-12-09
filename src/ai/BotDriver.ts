@@ -145,6 +145,10 @@ export class BotDriver {
       primaryColor: profile.paint,
       accentColor: profile.accent,
       unlockCost: 0,
+      group: 'STREET',
+      description: '',
+      advantageTag: '',
+      recommendedTracks: [],
     };
   }
 

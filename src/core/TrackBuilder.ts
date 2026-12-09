@@ -2362,7 +2362,7 @@ export class TrackView {
     hills.instanceMatrix.needsUpdate = true;
     this.group.add(hills);
 
-    const sakura = this.config.id === 'neon-city';
+    const sakura = this.config.id === 'suzuka-figure-8';
     const conifer =
       scenery === 'forest' || scenery === 'mountain' || (scenery === 'city' && !sakura);
     if (conifer) {

@@ -919,13 +919,17 @@ export class RaceManager {
             (a.isPlayer && aForwardDot > 0.5) ||
             (b.isPlayer && bForwardDot < -0.5);
           const playerImpulseScale = playerIsRear ? 0.35 : 1;
+          const invA = 1 / Math.max(0.4, a.physics.collisionMass);
+          const invB = 1 / Math.max(0.4, b.physics.collisionMass);
+          const shareA = (invA / (invA + invB)) * 2;
+          const shareB = (invB / (invA + invB)) * 2;
           a.physics.applyImpulse(
-            -nx * impulse * (a.isPlayer ? playerImpulseScale : 1),
-            -nz * impulse * (a.isPlayer ? playerImpulseScale : 1),
+            -nx * impulse * shareA * (a.isPlayer ? playerImpulseScale : 1),
+            -nz * impulse * shareA * (a.isPlayer ? playerImpulseScale : 1),
           );
           b.physics.applyImpulse(
-            nx * impulse * (b.isPlayer ? playerImpulseScale : 1),
-            nz * impulse * (b.isPlayer ? playerImpulseScale : 1),
+            nx * impulse * shareB * (b.isPlayer ? playerImpulseScale : 1),
+            nz * impulse * shareB * (b.isPlayer ? playerImpulseScale : 1),
           );
           intensity = THREE.MathUtils.clamp(intensity + 0.12, 0.12, 1);
         }
