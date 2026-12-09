@@ -31,6 +31,8 @@ function shortestAngle(from: number, to: number): number {
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   mode: CameraMode = 'chase';
+  /** Optional world-space clamp applied after springing and before look-at. */
+  positionClamp?: (position: THREE.Vector3) => void;
 
   private readonly position = new THREE.Vector3();
   private readonly lookTarget = new THREE.Vector3();
@@ -245,7 +247,9 @@ export class CameraRig {
       lookZ = THREE.MathUtils.lerp(lookZ, ceremonyLook.z, launch);
     }
 
-    this.camera.position.set(cameraX, cameraY, cameraZ);
+    const finalPosition = new THREE.Vector3(cameraX, cameraY, cameraZ);
+    this.positionClamp?.(finalPosition);
+    this.camera.position.copy(finalPosition);
     this.camera.lookAt(lookX, lookY, lookZ);
 
     const targetFov =

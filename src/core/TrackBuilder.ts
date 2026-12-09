@@ -1298,6 +1298,14 @@ function buildDashedCentreLine(path: TrackPath, lift: number): THREE.BufferGeome
 const GROUND_Y = -8;
 
 /** Lateral verge profile: [offset beyond road edge, relative height]. */
+interface TunnelVolume {
+  start: number;
+  end: number;
+  wallOffset: number;
+  roofHeight: number;
+  arch: boolean;
+}
+
 const TERRAIN_PROFILE: readonly [number, number][] = [
   [1.35, -0.12],
   [4, -0.35],
@@ -1323,6 +1331,7 @@ export class TrackView {
   private readonly materials: THREE.Material[] = [];
   private readonly textures: THREE.Texture[] = [];
   private readonly bridgeRuns: { start: number; count: number }[] = [];
+  private readonly tunnelVolumes: TunnelVolume[] = [];
   private roadMaterial: THREE.MeshStandardMaterial | null = null;
   private baseAsphalt: THREE.CanvasTexture | null = null;
   private daylightAsphalt: THREE.CanvasTexture | null = null;
@@ -2489,6 +2498,9 @@ export class TrackView {
     if (!ranges || ranges.length === 0) return;
     const { frames, count } = this.path;
     const half = this.path.halfWidth;
+    // The rail sits at half + 1.45. Keep the wall another 2 m outboard so a
+    // drifting car, mirror or rear wing can never visually pierce the shell.
+    const wallOffset = half + 3.45;
     const frozenTunnel = this.biome === 'SNOW' || this.biome === 'ICE';
     const wallMaterial = this.adoptMaterial(
       new THREE.MeshStandardMaterial({
@@ -2521,6 +2533,13 @@ export class TrackView {
       const start = Math.floor(startProgress * count);
       const end = Math.floor(endProgress * count);
       if (end - start < 15) continue;
+      this.tunnelVolumes.push({
+        start: startProgress,
+        end: endProgress,
+        wallOffset,
+        roofHeight: 5.1,
+        arch: false,
+      });
       const sample = (k: number): TrackFrame => frames[(start + k) % count]!;
 
       const wallPositions: number[] = [];
@@ -2535,7 +2554,7 @@ export class TrackView {
         const wallBottom = frame.position.y + 0.05;
         const wallTop = frame.position.y + 5.0;
         for (const side of [-1, 1]) {
-          const p = frame.position.clone().addScaledVector(right, side * (half + 1.72));
+          const p = frame.position.clone().addScaledVector(right, side * wallOffset);
           wallPositions.push(p.x, wallBottom, p.z, p.x, wallTop, p.z);
           stripPositions.push(
             p.x - right.x * 0.02,
@@ -2547,8 +2566,8 @@ export class TrackView {
           );
         }
 
-        const left = frame.position.clone().addScaledVector(right, -(half + 1.72));
-        const rightEdge = frame.position.clone().addScaledVector(right, half + 1.72);
+        const left = frame.position.clone().addScaledVector(right, -wallOffset);
+        const rightEdge = frame.position.clone().addScaledVector(right, wallOffset);
         left.y = frame.position.y + 5.0;
         rightEdge.y = frame.position.y + 5.0;
         const ceilingBase = ceilingPositions.length / 3;
@@ -4119,7 +4138,7 @@ export class TrackView {
     const start = Math.floor(path.count * 0.08);
     const span = Math.min(path.count - 2, Math.max(48, Math.floor(path.length * 0.036 * 1.4)));
     const archSamples = 18;
-    const radius = half + 2.4;
+    const radius = half + 3.45;
     const positions: number[] = [];
     const indices: number[] = [];
     const ribMaterial = this.adoptMaterial(
@@ -4166,6 +4185,13 @@ export class TrackView {
     const shell = new THREE.Mesh(shellGeometry, glowMaterial);
     shell.name = 'yas-hotel-dome';
     this.group.add(shell);
+    this.tunnelVolumes.push({
+      start: start / path.count,
+      end: (start + span) / path.count,
+      wallOffset: radius,
+      roofHeight: radius * 0.85 + 0.32,
+      arch: true,
+    });
 
     const ribCount = Math.floor(span / 8);
     const ribs = new THREE.InstancedMesh(
@@ -4298,6 +4324,78 @@ export class TrackView {
     terrace.position.set(11, 5.3, 0);
     pit.add(terrace);
     this.group.add(pit);
+  }
+
+  /** True while the supplied point is roofed by a tunnel or dome volume. */
+  isInsideTunnel(position: THREE.Vector3, margin = 0): boolean {
+    if (this.tunnelVolumes.length === 0) return false;
+    const projection = this.path.project(position.x, position.z);
+    for (const volume of this.tunnelVolumes) {
+      if (
+        projection.progress < volume.start - margin ||
+        projection.progress > volume.end + margin
+      ) {
+        continue;
+      }
+      const frame = this.path.frames[projection.index]!;
+      const relativeY = position.y - frame.position.y;
+      if (relativeY < -0.2 || relativeY > volume.roofHeight + margin) continue;
+      const dx = position.x - frame.position.x;
+      const dz = position.z - frame.position.z;
+      const lateral = dx * frame.right.x + dz * frame.right.z;
+      if (volume.arch) {
+        const heightRatio = THREE.MathUtils.clamp(
+          (Math.max(0, relativeY) - 0.32) / Math.max(0.001, volume.wallOffset * 0.85),
+          0,
+          1,
+        );
+        const limit = volume.wallOffset * Math.sqrt(Math.max(0, 1 - heightRatio * heightRatio));
+        if (Math.abs(lateral) <= limit + margin) return true;
+      } else if (Math.abs(lateral) <= volume.wallOffset + margin) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Keeps a chase camera inside the authored tunnel shell. It is applied after
+   * the normal camera spring but before look-at, so corner swing cannot place
+   * the lens on the far side of a wall.
+   */
+  clampCameraToTunnel(position: THREE.Vector3): void {
+    if (this.tunnelVolumes.length === 0) return;
+    const projection = this.path.project(position.x, position.z);
+    for (const volume of this.tunnelVolumes) {
+      if (
+        projection.progress < volume.start - 0.001 ||
+        projection.progress > volume.end + 0.001
+      ) {
+        continue;
+      }
+      const frame = this.path.frames[projection.index]!;
+      const relativeY = position.y - frame.position.y;
+      if (relativeY < 0.15 || relativeY > volume.roofHeight + 0.4) continue;
+      const dx = position.x - frame.position.x;
+      const dz = position.z - frame.position.z;
+      const lateral = dx * frame.right.x + dz * frame.right.z;
+      let limit = volume.wallOffset - 0.55;
+      if (volume.arch) {
+        const heightRatio = THREE.MathUtils.clamp(
+          (relativeY - 0.32) / Math.max(0.001, volume.wallOffset * 0.85),
+          0,
+          1,
+        );
+        limit = volume.wallOffset * Math.sqrt(Math.max(0, 1 - heightRatio * heightRatio)) - 0.5;
+      } else {
+        position.y = Math.min(position.y, frame.position.y + 4.3);
+      }
+      const safeLimit = Math.max(1.4, limit);
+      if (Math.abs(lateral) > safeLimit) {
+        position.addScaledVector(frame.right, Math.sign(lateral) * safeLimit - lateral);
+      }
+      break;
+    }
   }
 
   private buildTireBarriers(): void {
@@ -5450,6 +5548,8 @@ export class TrackView {
     }
     if (this.isFrozen && this.snowPoints) {
       const origin = focus ?? this.path.frames[0]!.position;
+      const sheltered = this.isInsideTunnel(origin, 0.002);
+      this.snowPoints.visible = !sheltered;
       this.snowPoints.position.set(origin.x, origin.y - 12, origin.z);
       const attribute = this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < this.snowData.length; i++) {

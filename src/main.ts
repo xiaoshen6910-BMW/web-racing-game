@@ -361,6 +361,8 @@ class GameApp {
     this.renderer.toneMappingExposure = 1.08;
 
     this.cameraRig = new CameraRig(window.innerWidth / window.innerHeight);
+    this.cameraRig.positionClamp = (position) =>
+      this.trackView.clampCameraToTunnel(position);
     this.setupReflectionEnvironment();
     this.setupEnvironment();
     this.scene.add(this.sparkSystem.points);
@@ -2179,6 +2181,7 @@ class GameApp {
     const mesh = new CarMesh(this.carConfig, this.currentCarMeshOptions(this.player2Paint));
     mesh.setTransform(physics.position, physics.heading, physics.pitch);
     const camera = new CameraRig(window.innerWidth / 2 / window.innerHeight);
+    camera.positionClamp = (position) => this.trackView.clampCameraToTunnel(position);
     this.scene.add(mesh.group, mesh.effectsRoot);
     this.physics2 = physics;
     this.carMesh2 = mesh;
@@ -2740,7 +2743,11 @@ class GameApp {
       this.cameraRig.setLaunchCeremony(0);
     }
     this.trackView.update(this.elapsed, this.physics.position);
-    this.weatherSystem.update(dt, this.physics.position);
+    this.weatherSystem.update(
+      dt,
+      this.physics.position,
+      this.trackView.isInsideTunnel(this.physics.position, 0.001),
+    );
     this.updateLightning(dt);
     this.race?.updateVisuals(dt);
     this.updateRemoteOnlineCar(dt);

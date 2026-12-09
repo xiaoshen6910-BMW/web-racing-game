@@ -61,8 +61,12 @@ export class WeatherSystem {
     if (this.active) this.time = 0;
   }
 
-  update(dt: number, center: THREE.Vector3): void {
+  update(dt: number, center: THREE.Vector3, sheltered = false): void {
     if (!this.active) return;
+    // Rain streaks under a roof read as clipping through the ceiling. Freeze
+    // and hide the local shower immediately while the car is sheltered.
+    this.object.visible = !sheltered;
+    if (sheltered) return;
     this.time += dt;
     for (let i = 0; i < this.drops.length; i++) {
       const drop = this.drops[i]!;
