@@ -6441,6 +6441,13 @@ body.weather-storm .menu-screen {
 }
 
 .world-map-modal {
+  /* The command map keeps its own cold holographic palette even when the
+     selected circuit theme or weather changes the rest of the lobby. */
+  --theme: #4ce9ff;
+  --theme-rgb: 76, 233, 255;
+  --ink: #e8feff;
+  --dim: #7fa9b9;
+  --gold: #ffd36a;
   position: fixed;
   inset: 0;
   z-index: 70;
@@ -6754,4 +6761,278 @@ body.weather-storm .menu-screen {
 
 .vehicle-profile-rec {
   margin-top: 4px;
+}
+
+/* ==================================================================
+   V4.1 — HOLOGRAPHIC WORLD TOUR / MACHINE SELECT REFINEMENT
+   ================================================================== */
+
+/* The four group captions are short enough to remain one line. The
+   selected machine is always the source of truth for the active tab. */
+.car-group-tabs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.car-group-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 39px;
+  padding: 4px 2px;
+  font-size: 13px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.lobby-machine .car-list {
+  min-height: 122px;
+  margin-bottom: 2px;
+}
+
+/* A sharper diagnostic card keeps the profile visually tied to the
+   selected machine without stealing more vertical space. */
+.vehicle-profile {
+  position: relative;
+  overflow: hidden;
+  background:
+    linear-gradient(100deg, rgba(var(--theme-rgb), 0.115), rgba(255, 255, 255, 0.014) 60%),
+    rgba(3, 7, 15, 0.7);
+  border-color: rgba(var(--theme-rgb), 0.34);
+}
+
+.vehicle-profile::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--theme), rgba(255, 211, 106, 0.72));
+  box-shadow: 0 0 16px rgba(var(--theme-rgb), 0.5);
+}
+
+.vehicle-profile-head {
+  align-items: baseline;
+}
+
+.vehicle-profile-head span {
+  white-space: nowrap;
+}
+
+.vehicle-profile-head em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vehicle-profile-badge {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Map shell becomes a proper holographic console rather than a flat card. */
+.world-map-shell {
+  isolation: isolate;
+  background:
+    radial-gradient(circle at 22% 10%, rgba(0, 229, 255, 0.08), transparent 38%),
+    radial-gradient(circle at 88% 82%, rgba(255, 42, 133, 0.055), transparent 42%),
+    linear-gradient(152deg, rgba(8, 17, 32, 0.995), rgba(3, 5, 13, 0.995));
+  border-color: rgba(78, 229, 247, 0.42);
+  box-shadow:
+    0 0 0 1px rgba(0, 238, 255, 0.055) inset,
+    0 0 80px rgba(0, 226, 255, 0.1),
+    0 30px 100px rgba(0, 0, 0, 0.82);
+}
+
+.world-map-shell::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  z-index: -1;
+  pointer-events: none;
+  border: 1px solid rgba(104, 242, 255, 0.07);
+  clip-path: polygon(0 0, 54% 0, 54% 1px, 100% 1px, 100% 100%, 46% 100%, 46% calc(100% - 1px), 0 calc(100% - 1px));
+}
+
+.world-map-header {
+  position: relative;
+}
+
+.world-map-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--theme), rgba(var(--theme-rgb), 0.08) 42%, rgba(255, 211, 106, 0.18));
+  box-shadow: 0 0 12px rgba(var(--theme-rgb), 0.32);
+}
+
+.world-map-filters {
+  gap: 7px;
+  margin: 11px 0;
+}
+
+.world-map-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 37px;
+  padding: 6px 11px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+
+.world-map-filter span {
+  font-size: 13px;
+}
+
+.world-map-filter b {
+  color: rgba(var(--theme-rgb), 0.62);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.world-map-filter:hover,
+.world-map-filter.is-active {
+  box-shadow: 0 0 18px rgba(var(--theme-rgb), 0.18);
+}
+
+.world-map-filter.is-active b {
+  color: rgba(3, 16, 22, 0.68);
+}
+
+/* Canvas frame: corner brackets, CRT scan overlay and a deep inner glow. */
+.world-map-canvas-wrap {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(73, 233, 249, 0.28);
+  background: #020811;
+  box-shadow:
+    inset 0 0 70px rgba(0, 0, 0, 0.65),
+    inset 0 0 18px rgba(0, 226, 255, 0.06),
+    0 0 32px rgba(0, 205, 235, 0.075);
+}
+
+.world-map-canvas-wrap::before {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--theme), var(--theme)) left top / 22px 1px no-repeat,
+    linear-gradient(var(--theme), var(--theme)) left top / 1px 22px no-repeat,
+    linear-gradient(var(--theme), var(--theme)) right top / 22px 1px no-repeat,
+    linear-gradient(var(--theme), var(--theme)) right top / 1px 22px no-repeat,
+    linear-gradient(var(--theme), var(--theme)) left bottom / 22px 1px no-repeat,
+    linear-gradient(var(--theme), var(--theme)) left bottom / 1px 22px no-repeat,
+    linear-gradient(var(--theme), var(--theme)) right bottom / 22px 1px no-repeat,
+    linear-gradient(var(--theme), var(--theme)) right bottom / 1px 22px no-repeat;
+  opacity: 0.64;
+  filter: drop-shadow(0 0 5px rgba(var(--theme-rgb), 0.7));
+}
+
+.world-map-canvas-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(145, 248, 255, 0.035) 0,
+      rgba(145, 248, 255, 0.035) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  mix-blend-mode: screen;
+  opacity: 0.62;
+}
+
+#world-map-canvas {
+  position: relative;
+  z-index: 1;
+  min-height: 0;
+  cursor: crosshair;
+}
+
+.world-map-body {
+  gap: 14px;
+}
+
+/* Circuit projection card gets its own telemetry personality. */
+.world-track-profile {
+  background:
+    linear-gradient(90deg, rgba(83, 232, 249, 0.025) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(rgba(83, 232, 249, 0.022) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(145deg, rgba(255, 211, 106, 0.055), rgba(255, 255, 255, 0.014)),
+    rgba(3, 6, 14, 0.8);
+  border-color: rgba(255, 211, 106, 0.34);
+  box-shadow:
+    inset 0 0 30px rgba(0, 0, 0, 0.38),
+    0 0 24px rgba(255, 211, 106, 0.035);
+}
+
+.world-profile-track {
+  width: 100%;
+  height: 182px;
+  max-height: none;
+  background: #02050c;
+  border-color: rgba(79, 226, 244, 0.2);
+  box-shadow:
+    inset 0 0 28px rgba(0, 0, 0, 0.8),
+    0 0 18px rgba(0, 217, 244, 0.08);
+}
+
+.world-profile-heading span {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.world-profile-tags span {
+  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+}
+
+@media (max-width: 960px) {
+  .world-profile-track {
+    height: 176px;
+  }
+
+  .world-map-canvas-wrap {
+    flex-basis: 430px;
+  }
+}
+
+/* The machine column scrolls to telemetry, but the selector and vehicle
+   profile themselves must never be squeezed into a clipped stripe. */
+.lobby-machine > .car-group-tabs,
+.lobby-machine > .car-list,
+.lobby-machine > .vehicle-profile,
+.lobby-machine > .car-stats {
+  flex: 0 0 auto;
+}
+
+.lobby-machine > .vehicle-profile {
+  min-height: 98px;
+}
+
+/* The projection card can scroll on short screens, but the browser's bright
+   default scrollbar breaks the holographic frame. */
+.world-track-profile {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.world-track-profile::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }

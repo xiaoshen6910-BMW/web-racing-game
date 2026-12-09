@@ -308,6 +308,14 @@ export const CAR_GROUP_LABELS: Record<import('../types/game').CarGroup, string> 
   FORMULA: '方程式与原型组',
 };
 
+/** Short tab captions that stay on one line in the narrow machine column. */
+export const CAR_GROUP_TAB_LABELS: Record<import('../types/game').CarGroup, string> = {
+  STREET: '街头/旅行',
+  OFFROAD: '硬派越野',
+  HYPER: '顶级超跑',
+  FORMULA: 'F1/原型',
+};
+
 /** Both of these are playable without spending credits. */
 export const DEFAULT_UNLOCKED_CAR_IDS: readonly string[] = [
   'supra-98',

@@ -19,6 +19,7 @@ import {
   ARCHETYPE_LABEL,
   CAR_GROUP_LABELS,
   CAR_GROUP_ORDER,
+  CAR_GROUP_TAB_LABELS,
   CARS,
   COSMETIC_ITEMS,
   CYBER_UPGRADE_START,
@@ -52,6 +53,7 @@ import { SynthAudio } from './audio/SynthAudio';
 import { HudManager, applyCssTheme, formatTimeMs } from './ui/HudManager';
 import { SaveManager } from './ui/SaveManager';
 import { OnlineDuel } from './net/OnlineDuel';
+import { WorldMapRenderer } from './ui/WorldMapRenderer';
 import type { DuelRaceConfig, DuelRacerInfo, DuelRemoteState } from './net/OnlineDuel';
 
 const FIXED_DT = 1 / 120;
@@ -219,6 +221,7 @@ class GameApp {
   private readonly worldProfileBestEl = mustGet('world-profile-best');
   private readonly worldConfirmBtn = mustGet<HTMLButtonElement>('btn-world-confirm');
   private readonly worldMapCloseBtn = mustGet<HTMLButtonElement>('btn-world-map-close');
+  private readonly worldMapRenderer: WorldMapRenderer;
   private readonly previewCarEl = mustGet('menu-preview-car');
   private readonly startModeLabel = mustGet('start-mode-label');
   private readonly garageModal = mustGet('garage-modal');
@@ -374,6 +377,13 @@ class GameApp {
       getTrackById(this.selectedTrackId),
       getCarById(this.selectedCarId),
       this.playerPaint,
+    );
+    this.activeCarGroup = this.carConfig.group;
+    this.worldMapRenderer = new WorldMapRenderer(
+      this.worldMapCanvas,
+      this.worldProfileCanvas,
+      TRACKS,
+      (track) => this.getTrackPath(track).getOutline(190),
     );
 
     if (this.input.isTouchDevice) {
@@ -796,6 +806,17 @@ class GameApp {
     this.currentTrackCardEl.addEventListener('click', () => this.openWorldMap());
     this.worldMapButton.addEventListener('click', () => this.openWorldMap());
     this.worldMapCloseBtn.addEventListener('click', () => this.closeWorldMap());
+    this.worldMapCanvas.addEventListener('pointermove', (event) => {
+      const rect = this.worldMapCanvas.getBoundingClientRect();
+      const picked = this.worldMapRenderer.hitTest(
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+      );
+      this.worldMapRenderer.setHoveredTrack(picked?.id ?? null);
+    });
+    this.worldMapCanvas.addEventListener('pointerleave', () => {
+      this.worldMapRenderer.setHoveredTrack(null);
+    });
     document
       .querySelector<HTMLElement>('[data-close-worldmap]')
       ?.addEventListener('click', () => this.closeWorldMap());
@@ -804,14 +825,21 @@ class GameApp {
       const filter = target?.dataset.continent as 'ALL' | TrackContinent | undefined;
       if (!filter) return;
       this.mapFilter = filter;
+      this.worldMapRenderer.setHoveredTrack(null);
+      this.worldMapRenderer.setFilter(filter);
+      const visibleTracks = this.getFilteredTracks();
+      if (!visibleTracks.some((track) => track.id === this.mapSelectedTrackId)) {
+        const first = visibleTracks[0];
+        if (first) this.selectWorldTrack(first.id);
+      }
       this.renderWorldMapFilters();
-      this.drawWorldMap();
     });
     this.worldMapCanvas.addEventListener('click', (event) => {
       const rect = this.worldMapCanvas.getBoundingClientRect();
-      const x = event.clientX - rect.left;
-      const y = event.clientY - rect.top;
-      const picked = this.pickWorldTrack(x, y);
+      const picked = this.worldMapRenderer.hitTest(
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+      );
       if (picked) this.selectWorldTrack(picked.id);
     });
     this.worldConfirmBtn.addEventListener('click', () => {
@@ -822,9 +850,7 @@ class GameApp {
     this.carGroupTabsEl.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest<HTMLButtonElement>('.car-group-tab');
       const group = target?.dataset.carGroup as CarGroup | undefined;
-      if (!group) return;
-      this.activeCarGroup = group;
-      this.renderCarCards();
+      if (group) this.selectCarGroup(group);
     });
     this.carListEl.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest<HTMLElement>('.car-card');
@@ -1028,6 +1054,12 @@ class GameApp {
     this.drawTrackThumb(this.currentTrackThumb, track);
   }
 
+  private getFilteredTracks(): readonly TrackConfig[] {
+    return this.mapFilter === 'ALL'
+      ? TRACKS
+      : TRACKS.filter((track) => track.continent === this.mapFilter);
+  }
+
   private openWorldMap(): void {
     if (this.state !== 'MENU') return;
     if (this.selectedMode === 'CHAMPIONSHIP') {
@@ -1038,11 +1070,16 @@ class GameApp {
     this.mapFilter = 'ALL';
     this.worldMapModal.classList.remove('is-hidden');
     this.renderWorldMapFilters();
-    this.drawWorldMap();
+    this.worldMapRenderer.stop();
+    this.worldMapRenderer.setFilter(this.mapFilter);
+    this.worldMapRenderer.setSelectedTrack(this.mapSelectedTrackId);
     this.renderWorldTrackProfile(getTrackById(this.mapSelectedTrackId));
+    this.worldMapRenderer.start();
   }
 
   private closeWorldMap(): void {
+    this.worldMapRenderer.stop();
+    this.worldMapRenderer.setHoveredTrack(null);
     this.worldMapModal.classList.add('is-hidden');
   }
 
@@ -1055,182 +1092,23 @@ class GameApp {
       })),
     ];
     this.worldMapFiltersEl.innerHTML = filters
-      .map(
-        (filter) =>
-          `<button class="world-map-filter ${filter.id === this.mapFilter ? 'is-active' : ''}" type="button" data-continent="${filter.id}">${filter.label}</button>`,
-      )
+      .map((filter) => {
+        const count =
+          filter.id === 'ALL'
+            ? TRACKS.length
+            : TRACKS.filter((track) => track.continent === filter.id).length;
+        return `<button class="world-map-filter ${filter.id === this.mapFilter ? 'is-active' : ''}" type="button" data-continent="${filter.id}">
+          <span>${filter.label}</span><b>${String(count).padStart(2, '0')}</b>
+        </button>`;
+      })
       .join('');
-  }
-
-  private drawWorldMap(): void {
-    const canvas = this.worldMapCanvas;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const rect = canvas.getBoundingClientRect();
-    const width = Math.max(320, Math.floor(rect.width));
-    const height = Math.max(240, Math.floor(rect.height));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-
-    const ocean = ctx.createLinearGradient(0, 0, 0, height);
-    ocean.addColorStop(0, '#04101d');
-    ocean.addColorStop(1, '#070517');
-    ctx.fillStyle = ocean;
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.strokeStyle = 'rgba(0, 240, 255, 0.08)';
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 8; i++) {
-      const x = (width / 8) * i;
-      const y = (height / 6) * i;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-    }
-
-    const project = (lat: number, lng: number): { x: number; y: number } => ({
-      x: ((lng + 180) / 360) * width,
-      y: ((90 - lat) / 180) * height,
-    });
-    const drawContinent = (points: Array<[number, number]>, fill: string): void => {
-      ctx.beginPath();
-      points.forEach(([lng, lat], index) => {
-        const p = project(lat, lng);
-        if (index === 0) ctx.moveTo(p.x, p.y);
-        else ctx.lineTo(p.x, p.y);
-      });
-      ctx.closePath();
-      ctx.fillStyle = fill;
-      ctx.strokeStyle = 'rgba(0, 240, 255, 0.5)';
-      ctx.lineWidth = 1.2;
-      ctx.shadowColor = 'rgba(0, 240, 255, 0.35)';
-      ctx.shadowBlur = 12;
-      ctx.fill();
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-    };
-    drawContinent(
-      [
-        [-168, 66], [-140, 71], [-100, 73], [-62, 60], [-55, 49], [-70, 26],
-        [-98, 18], [-116, 30], [-132, 48], [-158, 56],
-      ],
-      'rgba(18, 56, 75, 0.78)',
-    );
-    drawContinent(
-      [
-        [-80, 11], [-61, 10], [-35, -6], [-45, -25], [-54, -39], [-69, -55],
-        [-78, -34], [-82, -10],
-      ],
-      'rgba(18, 56, 75, 0.78)',
-    );
-    drawContinent(
-      [
-        [-10, 36], [0, 58], [22, 70], [48, 62], [56, 48], [38, 40], [18, 35],
-      ],
-      'rgba(18, 56, 75, 0.78)',
-    );
-    drawContinent(
-      [
-        [-18, 35], [8, 37], [34, 31], [46, 12], [35, -14], [18, -35], [1, -30],
-        [-15, -2],
-      ],
-      'rgba(18, 56, 75, 0.78)',
-    );
-    drawContinent(
-      [
-        [28, 70], [90, 76], [148, 67], [180, 50], [145, 10], [112, 1],
-        [76, 8], [55, 24], [40, 40],
-      ],
-      'rgba(18, 56, 75, 0.78)',
-    );
-    drawContinent(
-      [
-        [112, -10], [150, -9], [156, -37], [132, -46], [114, -28],
-      ],
-      'rgba(18, 56, 75, 0.78)',
-    );
-    drawContinent(
-      [
-        [-180, -62], [-120, -60], [-60, -64], [0, -60], [60, -64], [120, -60],
-        [180, -62], [180, -90], [-180, -90],
-      ],
-      'rgba(40, 78, 92, 0.64)',
-    );
-
-    const palette: Record<TrackContinent, string> = {
-      EUROPE: '#5ee7ff',
-      ASIA: '#ffd36a',
-      NORTH_AMERICA: '#ff6aa2',
-      SOUTH_AMERICA: '#9bff6a',
-      OCEANIA: '#c98bff',
-      AFRICA: '#ff9b4d',
-      ANTARCTICA: '#c8fbff',
-    };
-    const visible = this.mapFilter === 'ALL'
-      ? TRACKS
-      : TRACKS.filter((track) => track.continent === this.mapFilter);
-    for (const track of visible) {
-      if (!track.location) continue;
-      const point = project(track.location.lat, track.location.lng);
-      const color = palette[track.continent ?? 'EUROPE'];
-      const selected = track.id === this.mapSelectedTrackId;
-      ctx.beginPath();
-      ctx.arc(point.x, point.y, selected ? 8 : 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = selected ? 24 : 12;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      if (selected) {
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, 13, 0, Math.PI * 2);
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,0.92)';
-        ctx.font = '600 13px ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(track.nameZh ?? track.name, point.x, point.y - 20);
-      }
-    }
-    this.worldMapCanvas.dataset.width = String(width);
-    this.worldMapCanvas.dataset.height = String(height);
-  }
-
-  private pickWorldTrack(x: number, y: number): TrackConfig | null {
-    const width = Number(this.worldMapCanvas.dataset.width ?? this.worldMapCanvas.clientWidth);
-    const height = Number(this.worldMapCanvas.dataset.height ?? this.worldMapCanvas.clientHeight);
-    const visible = this.mapFilter === 'ALL'
-      ? TRACKS
-      : TRACKS.filter((track) => track.continent === this.mapFilter);
-    let best: TrackConfig | null = null;
-    let bestDistance = 20;
-    for (const track of visible) {
-      if (!track.location) continue;
-      const px = ((track.location.lng + 180) / 360) * width;
-      const py = ((90 - track.location.lat) / 180) * height;
-      const distance = Math.hypot(px - x, py - y);
-      if (distance < bestDistance) {
-        best = track;
-        bestDistance = distance;
-      }
-    }
-    return best;
   }
 
   private selectWorldTrack(trackId: string): void {
     const track = getTrackById(trackId);
     this.mapSelectedTrackId = track.id;
     this.renderWorldTrackProfile(track);
-    this.drawWorldMap();
+    this.worldMapRenderer.setSelectedTrack(track.id);
   }
 
   private renderWorldTrackProfile(track: TrackConfig): void {
@@ -1248,7 +1126,7 @@ class GameApp {
     this.worldConfirmBtn.classList.toggle('is-current', track.id === this.selectedTrackId);
     this.worldConfirmBtn.querySelector('.btn-label')!.textContent =
       track.id === this.selectedTrackId ? '当前已选择' : '确认选择此赛道';
-    this.drawTrackThumb(this.worldProfileCanvas, track);
+    this.worldMapRenderer.setProfileTrack(track);
   }
 
   private getTrackPath(track: TrackConfig): TrackPath {
@@ -1330,9 +1208,13 @@ class GameApp {
   }
 
   private renderCarCards(): void {
+    // The selected car is the single source of truth. Group switching always
+    // selects a machine from that group before redrawing, so the tab, list,
+    // profile and 3D preview can never drift apart.
+    this.activeCarGroup = this.carConfig.group;
     this.carGroupTabsEl.innerHTML = CAR_GROUP_ORDER.map((group) => {
       const active = group === this.activeCarGroup ? 'is-active' : '';
-      return `<button class="car-group-tab ${active}" type="button" data-car-group="${group}">${CAR_GROUP_LABELS[group]}</button>`;
+      return `<button class="car-group-tab ${active}" type="button" data-car-group="${group}">${CAR_GROUP_TAB_LABELS[group]}</button>`;
     }).join('');
     this.carListEl.innerHTML = CARS.filter(
       (car) =>
@@ -1662,11 +1544,36 @@ class GameApp {
     this.renderMenu();
   }
 
+  private selectCarGroup(group: CarGroup): void {
+    if (this.state !== 'MENU') return;
+    this.activeCarGroup = group;
+    const groupCars = CARS.filter(
+      (car) => car.group === group && (!car.hidden || this.save.isCarUnlocked(car.id)),
+    );
+    const target =
+      groupCars.find((car) => car.id === this.selectedCarId) ??
+      groupCars.find((car) => this.save.isCarUnlocked(car.id)) ??
+      groupCars[0];
+    if (!target) {
+      this.renderCarCards();
+      return;
+    }
+    if (!this.save.isCarUnlocked(target.id)) {
+      this.renderCarCards();
+      this.openGarage(target.id);
+      return;
+    }
+    this.selectCar(target.id);
+  }
+
   private selectCar(carId: string): void {
     if (this.state !== 'MENU' || !this.save.isCarUnlocked(carId)) return;
-    if (carId === this.selectedCarId) return;
     const car = getCarById(carId);
     this.activeCarGroup = car.group;
+    if (car.id === this.selectedCarId) {
+      this.renderMenu();
+      return;
+    }
     this.save.setSelectedCar(car.id);
     this.buildSession(this.trackConfig, car, this.playerPaint);
     this.renderMenu();
