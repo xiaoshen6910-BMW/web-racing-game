@@ -1,7 +1,7 @@
 {
   "name": "neon-velocity",
   "private": true,
-  "version": "1.0.0",
+  "version": "4.0.0",
   "type": "module",
   "description": "Cyberpunk neon arcade racing game built with Vite + TypeScript + Three.js",
   "scripts": {
