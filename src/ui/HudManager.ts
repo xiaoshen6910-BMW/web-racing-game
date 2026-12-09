@@ -80,6 +80,7 @@ export class HudManager {
   onPauseRestart?: () => void;
   onPauseMainMenu?: () => void;
   onChampNext?: () => void;
+  onAutoThrottleToggle?: () => boolean;
 
   private readonly hud = getEl('hud');
   private readonly trackNameEl = getEl('hud-track');
@@ -103,6 +104,9 @@ export class HudManager {
   private readonly resetBtn = getEl<HTMLButtonElement>('btn-reset');
   private readonly speedLines = getEl('fx-speedlines');
   private readonly touchControls = getEl('touch-controls');
+  private readonly touchPauseBtn = getEl<HTMLButtonElement>('btn-touch-pause');
+  private readonly touchResetBtn = getEl<HTMLButtonElement>('btn-touch-reset');
+  private readonly autoThrottleBtn = getEl<HTMLButtonElement>('btn-auto-throttle');
   private readonly centerMsg = getEl('hud-center-msg');
   private readonly toastEl = getEl('hud-toast');
   private readonly slipstreamFx = getEl('slipstream-fx');
@@ -172,6 +176,12 @@ export class HudManager {
     getEl('btn-restart').addEventListener('click', () => this.onRestart?.());
     getEl('btn-back-menu').addEventListener('click', () => this.onBackToMenu?.());
     getEl('btn-pause').addEventListener('click', () => this.onPauseToggle?.());
+    this.touchPauseBtn.addEventListener('click', () => this.onPauseToggle?.());
+    this.touchResetBtn.addEventListener('click', () => this.onReset?.());
+    this.autoThrottleBtn.addEventListener('click', () => {
+      const enabled = this.onAutoThrottleToggle?.();
+      if (typeof enabled === 'boolean') this.setAutoThrottle(enabled);
+    });
     getEl('btn-resume').addEventListener('click', () => this.onResume?.());
     getEl('btn-pause-restart').addEventListener('click', () => this.onPauseRestart?.());
     getEl('btn-pause-menu').addEventListener('click', () => this.onPauseMainMenu?.());
@@ -219,6 +229,12 @@ export class HudManager {
     const [r, g, b] = hexToRgb(neonColor);
     document.documentElement.style.setProperty('--theme', neonColor);
     document.documentElement.style.setProperty('--theme-rgb', `${r}, ${g}, ${b}`);
+  }
+
+  setAutoThrottle(enabled: boolean): void {
+    this.autoThrottleBtn.classList.toggle('is-on', enabled);
+    this.autoThrottleBtn.setAttribute('aria-pressed', String(enabled));
+    this.autoThrottleBtn.textContent = enabled ? '自动油门 开' : '自动油门 关';
   }
 
   setMute(muted: boolean): void {

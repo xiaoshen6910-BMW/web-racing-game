@@ -25,6 +25,11 @@
       <div id="hud" class="hud is-hidden">
         <div class="hud-brand"><span>NEON</span><i>//</i>VELOCITY</div>
         <button id="btn-pause" class="pause-btn" type="button">暂停 [ESC]</button>
+        <div id="touch-hud-tools" class="touch-hud-tools">
+          <button id="btn-touch-pause" class="touch-tool" type="button" aria-label="暂停比赛 / Pause">Ⅱ</button>
+          <button id="btn-touch-reset" class="touch-tool" type="button" aria-label="复位赛车 / Reset car">↺</button>
+          <button id="btn-auto-throttle" class="touch-tool auto-throttle" type="button" aria-pressed="false">自动油门 关</button>
+        </div>
 
         <div class="hud-top">
           <section class="panel minimap-panel">
@@ -166,9 +171,10 @@
           <button class="touch-btn steer-btn" data-control="right" type="button" aria-label="向右转向 / Steer right">▶</button>
         </div>
         <div class="touch-actions">
-          <button class="touch-btn drift-btn" data-control="drift" type="button">漂移</button>
-          <button class="touch-btn nitro-btn" data-control="nitro" type="button">氮气</button>
-          <button class="touch-btn brake-btn" data-control="brake" type="button">刹车</button>
+          <button class="touch-btn drift-btn" data-control="drift" type="button"><span>漂移</span><small>DRIFT</small></button>
+          <button class="touch-btn nitro-btn" data-control="nitro" type="button"><span>氮气</span><small>NITRO</small></button>
+          <button class="touch-btn brake-btn" data-control="brake" type="button"><span>刹车</span><small>倒车</small></button>
+          <button class="touch-btn throttle-btn" data-control="throttle" type="button"><span>油门</span><small>前进</small></button>
         </div>
       </div>
 
@@ -283,6 +289,7 @@
               </button>
               <button id="btn-challenge" class="ghost-btn utility-btn" type="button">挑战码 // GHOST CODE</button>
               <button id="btn-garage" class="ghost-btn" type="button">车库改装 // GARAGE</button>
+              <button id="btn-fullscreen" class="ghost-btn fullscreen-btn" type="button">全屏游玩 // FULLSCREEN</button>
             </div>
           </header>
 

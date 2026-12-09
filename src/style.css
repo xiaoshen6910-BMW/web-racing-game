@@ -7057,3 +7057,651 @@ body.weather-storm .menu-screen {
     min-height: 64px;
   }
 }
+
+/* ==================================================================
+   V4.2 — MOBILE LANDSCAPE COCKPIT
+   ================================================================== */
+
+.fullscreen-btn,
+.touch-hud-tools {
+  display: none;
+}
+
+/* ---- One-screen 30 / 40 / 30 menu -------------------------------- */
+@media (orientation: landscape) and (max-width: 960px) {
+  html,
+  body,
+  #app {
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .menu-screen {
+    height: 100dvh;
+    overflow: hidden;
+    align-items: stretch;
+  }
+
+  .menu-shell {
+    display: grid;
+    grid-template-columns: 30% minmax(0, 40%) 30%;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 5px 7px;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding:
+      max(5px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
+    overflow: hidden;
+  }
+
+  .menu-header {
+    grid-column: 1 / -1;
+    align-items: center;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  .menu-brand-block .menu-kicker,
+  .menu-brand-block .tagline {
+    display: none;
+  }
+
+  .menu-logo {
+    margin: 0;
+    font-size: 30px;
+    line-height: 0.85;
+  }
+
+  .menu-wallet {
+    gap: 4px;
+    padding-top: 0;
+    align-items: center;
+  }
+
+  .wallet-block {
+    padding: 2px 8px;
+    gap: 0;
+  }
+
+  .wallet-block span {
+    font-size: 13px;
+    letter-spacing: 0.06em;
+  }
+
+  .wallet-block b {
+    font-size: 18px;
+  }
+
+  .menu-wallet #btn-daily,
+  .menu-wallet #btn-challenge {
+    display: none;
+  }
+
+  .menu-wallet .ghost-btn {
+    min-height: 30px;
+    padding: 4px 8px;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+  }
+
+  .fullscreen-btn {
+    display: flex !important;
+  }
+
+  .menu-lobby {
+    display: contents;
+  }
+
+  .lobby-setup,
+  .lobby-center,
+  .lobby-machine {
+    grid-row: 2;
+    align-self: stretch;
+    width: auto;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+  }
+
+  .lobby-setup {
+    grid-column: 1;
+    gap: 4px;
+    padding: 6px 7px;
+    overflow: hidden;
+  }
+
+  .lobby-setup .setup-scroll {
+    flex: 1 1 auto;
+    gap: 4px;
+    min-height: 0;
+    padding-right: 0;
+    overflow: hidden;
+  }
+
+  .lobby-setup .lobby-title,
+  .lobby-machine .lobby-title {
+    padding-bottom: 3px;
+    font-size: 14px;
+    letter-spacing: 0.03em;
+  }
+
+  .lobby-title em {
+    font-size: 13px;
+    letter-spacing: 0.06em;
+  }
+
+  .lobby-setup .mode-switch {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+    margin-bottom: 0;
+  }
+
+  .lobby-setup .mode-btn {
+    min-height: 24px;
+    padding: 2px 1px;
+    font-size: 13px;
+    letter-spacing: 0;
+    line-height: 1;
+  }
+
+  .lobby-label {
+    margin-top: 0;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    line-height: 1.1;
+  }
+
+  .current-track-card {
+    grid-template-columns: 68px minmax(0, 1fr);
+    gap: 6px;
+    padding: 4px 5px;
+  }
+
+  .current-track-thumb {
+    width: 68px;
+    height: 44px;
+  }
+
+  .current-track-copy {
+    gap: 2px;
+  }
+
+  .current-track-copy b {
+    font-size: 14px;
+    line-height: 1.1;
+  }
+
+  .current-track-copy em {
+    font-size: 13px;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .current-track-copy span {
+    display: none;
+  }
+
+  .world-map-open {
+    min-height: 28px;
+    padding: 2px 5px;
+    font-size: 13px;
+  }
+
+  .lobby-setup .ghost-toggle {
+    display: none !important;
+  }
+
+  .lobby-center {
+    grid-column: 2;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0 0 3px;
+    overflow: hidden;
+  }
+
+  .center-mode-rules {
+    display: none;
+  }
+
+  .preview-tag {
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+  }
+
+  .preview-line {
+    display: none;
+  }
+
+  .lobby-machine {
+    grid-column: 3;
+    gap: 4px;
+    padding: 6px 7px;
+    overflow: hidden;
+  }
+
+  .lobby-machine .car-group-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    margin-bottom: 3px;
+  }
+
+  .lobby-machine .car-group-tab {
+    min-height: 24px;
+    padding: 2px 1px;
+    font-size: 13px;
+    line-height: 1;
+    letter-spacing: 0;
+  }
+
+  .lobby-machine .car-list {
+    flex: 0 0 auto;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    min-height: 0;
+    height: auto;
+    overflow: hidden;
+  }
+
+  .lobby-machine .car-card {
+    grid-template-columns: 5px minmax(0, 1fr);
+    height: 44px;
+    min-height: 44px;
+    gap: 4px;
+    padding: 3px 5px;
+  }
+
+  .lobby-machine .car-chip {
+    width: 5px;
+    height: 24px;
+  }
+
+  .lobby-machine .car-info b {
+    font-size: 13px;
+    line-height: 1.05;
+    letter-spacing: 0.01em;
+  }
+
+  .lobby-machine .car-state {
+    grid-column: 2;
+    padding-left: 0;
+    font-size: 13px;
+    line-height: 1.05;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lobby-machine .vehicle-profile,
+  .lobby-machine .car-stats {
+    display: none !important;
+  }
+
+  .launch-console {
+    grid-column: 2;
+    grid-row: 3;
+    width: auto;
+    margin: 0;
+    padding: 4px 5px 5px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+
+  .console-chip-block {
+    display: none !important;
+  }
+
+  .console-weather-block .weather-switch {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+  }
+
+  .console-weather-block .weather-btn {
+    min-height: 24px;
+    padding: 2px 1px;
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  .console-label {
+    margin-bottom: 2px;
+    font-size: 13px;
+    line-height: 1;
+    letter-spacing: 0.08em;
+  }
+
+  .launch-start {
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+
+  .launch-start .btn-label {
+    font-size: 22px;
+    line-height: 1;
+  }
+
+  .launch-start .btn-sub {
+    font-size: 13px;
+    line-height: 1.1;
+  }
+
+  .menu-footer {
+    display: none !important;
+  }
+}
+
+/* ---- In-race touch HUD ------------------------------------------- */
+@media (orientation: landscape) and (max-width: 960px) {
+  body.touch-ui .pause-btn,
+  body.touch-ui .hud-actions,
+  body.touch-ui .hud-hint,
+  body.touch-ui .hud-brand,
+  body.touch-ui .side-panel {
+    display: none !important;
+  }
+
+  body.touch-ui .touch-hud-tools {
+    position: absolute;
+    top: max(7px, env(safe-area-inset-top));
+    right: max(7px, env(safe-area-inset-right));
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    z-index: 9;
+    pointer-events: auto;
+  }
+
+  body.touch-ui .touch-tool {
+    min-width: 38px;
+    min-height: 32px;
+    padding: 2px 7px;
+    color: rgba(235, 253, 255, 0.88);
+    border: 1px solid rgba(var(--theme-rgb), 0.45);
+    background: rgba(4, 9, 20, 0.68);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+    backdrop-filter: blur(6px);
+  }
+
+  body.touch-ui .touch-tool.is-on {
+    color: #031016;
+    background: var(--theme);
+    border-color: var(--theme);
+    box-shadow: 0 0 16px rgba(var(--theme-rgb), 0.35);
+  }
+
+  body.touch-ui .auto-throttle {
+    min-width: 90px;
+  }
+
+  body.touch-ui .minimap-panel {
+    top: max(7px, env(safe-area-inset-top));
+    left: max(7px, env(safe-area-inset-left));
+    width: 110px;
+    height: 110px;
+    padding: 4px 5px 5px;
+    overflow: hidden;
+  }
+
+  body.touch-ui .minimap-panel .panel-head {
+    padding-bottom: 3px;
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  body.touch-ui .minimap-panel .panel-head span {
+    font-size: 13px;
+  }
+
+  body.touch-ui .minimap-panel .panel-head em {
+    display: none;
+  }
+
+  body.touch-ui #minimap {
+    width: 100px;
+    height: 96px;
+  }
+
+  body.touch-ui .race-info {
+    top: max(6px, env(safe-area-inset-top));
+    min-width: 160px;
+  }
+
+  body.touch-ui .lap-line,
+  body.touch-ui .best-row,
+  body.touch-ui .lap-line b {
+    font-size: 13px;
+    letter-spacing: 0.1em;
+  }
+
+  body.touch-ui .timer {
+    margin-top: 0;
+    font-size: 22px;
+    letter-spacing: 0.04em;
+  }
+
+  body.touch-ui .speed-cluster {
+    left: 50%;
+    bottom: calc(max(8px, env(safe-area-inset-bottom)));
+    transform: translateX(-50%);
+    gap: 0;
+    z-index: 5;
+  }
+
+  body.touch-ui .speed-shell {
+    padding: 3px 11px 5px;
+    text-align: center;
+    border-left: 0;
+    border-top: 2px solid var(--theme);
+    clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 100%, 0 100%);
+  }
+
+  body.touch-ui .speed-value {
+    font-size: 40px;
+    line-height: 0.86;
+  }
+
+  body.touch-ui .speed-meta {
+    justify-content: center;
+    margin-top: 2px;
+    font-size: 13px;
+    letter-spacing: 0.16em;
+  }
+
+  body.touch-ui .speed-track,
+  body.touch-ui .gear-tag {
+    display: none;
+  }
+
+  body.touch-ui .nitro-cluster {
+    left: 50%;
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 68px);
+    transform: translateX(-50%);
+    width: min(300px, 36vw);
+    z-index: 5;
+  }
+
+  body.touch-ui .meter-head {
+    margin-bottom: 2px;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+  }
+
+  body.touch-ui .nitro-track {
+    height: 8px;
+  }
+
+  body.touch-ui .drift-row {
+    margin-top: 3px;
+    gap: 5px;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+  }
+
+  body.touch-ui .drift-row span {
+    white-space: nowrap;
+  }
+
+  body.touch-ui .drift-row b {
+    font-size: 13px;
+  }
+
+  body.touch-ui .toast {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 132px);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  body.touch-ui .touch-controls {
+    padding:
+      0 max(10px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+    z-index: 8;
+  }
+
+  body.touch-ui .touch-steer {
+    gap: 8px;
+  }
+
+  body.touch-ui .steer-btn {
+    width: 76px;
+    height: 76px;
+    font-size: 22px;
+  }
+
+  body.touch-ui .touch-actions {
+    display: grid;
+    grid-template-columns: 62px 84px;
+    grid-template-rows: 62px 84px;
+    gap: 7px;
+    align-items: end;
+    justify-items: end;
+  }
+
+  body.touch-ui .touch-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    width: 62px;
+    height: 62px;
+    padding: 0;
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  body.touch-ui .touch-btn span {
+    font-size: 14px;
+    font-weight: 800;
+  }
+
+  body.touch-ui .touch-btn small {
+    color: rgba(235, 253, 255, 0.54);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1;
+  }
+
+  body.touch-ui .drift-btn {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  body.touch-ui .nitro-btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  body.touch-ui .brake-btn {
+    grid-column: 1;
+    grid-row: 2;
+    color: var(--pink);
+  }
+
+  body.touch-ui .throttle-btn {
+    grid-column: 2;
+    grid-row: 2;
+    width: 84px;
+    height: 84px;
+    color: #031016;
+    border-color: rgba(var(--theme-rgb), 0.9);
+    background:
+      radial-gradient(circle at 50% 34%, rgba(211, 251, 255, 0.92), rgba(var(--theme-rgb), 0.68) 52%, rgba(5, 8, 20, 0.76) 100%);
+    box-shadow: 0 0 30px rgba(var(--theme-rgb), 0.32);
+  }
+
+  body.touch-ui .throttle-btn span {
+    font-size: 18px;
+  }
+
+  body.touch-ui .throttle-btn small {
+    color: rgba(3, 16, 22, 0.68);
+    font-size: 13px;
+  }
+
+  body.touch-ui .throttle-btn.active {
+    background:
+      radial-gradient(circle at 50% 34%, #ffffff, rgba(var(--theme-rgb), 0.95) 56%, rgba(5, 8, 20, 0.82) 100%);
+  }
+}
+
+@media (max-width: 960px) and (max-height: 340px) {
+  .menu-logo {
+    font-size: 24px;
+  }
+
+  .lobby-setup .mode-btn,
+  .lobby-machine .car-group-tab {
+    min-height: 21px;
+  }
+
+  .lobby-machine .car-card {
+    height: 39px;
+    min-height: 39px;
+  }
+
+  .launch-start {
+    min-height: 38px;
+  }
+
+  .launch-start .btn-label {
+    font-size: 19px;
+  }
+}
+
+@media (orientation: landscape) and (max-width: 960px) {
+  .lobby-setup .lobby-title,
+  .lobby-machine .lobby-title {
+    gap: 4px;
+    font-size: 13px;
+    line-height: 1;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+
+  .lobby-setup .lobby-title span,
+  .lobby-machine .lobby-title span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lobby-setup .lobby-title em,
+  .lobby-machine .lobby-title em {
+    display: none;
+  }
+}

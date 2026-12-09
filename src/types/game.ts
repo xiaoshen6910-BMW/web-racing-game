@@ -95,6 +95,16 @@ export interface ChampionshipState {
 }
 
 export type TrackScenery = 'city' | 'forest' | 'harbor' | 'mountain';
+export type TrackBiome =
+  | 'CITY'
+  | 'FOREST'
+  | 'MOUNTAIN'
+  | 'COAST'
+  | 'PERMANENT'
+  | 'ICE'
+  | 'SNOW'
+  | 'SAVANNA'
+  | 'DESERT';
 export type TrackCategory = 'URBAN' | 'COASTAL' | 'MOUNTAIN' | 'PRO';
 export type TrackContinent =
   | 'EUROPE'
@@ -122,6 +132,8 @@ export interface TrackConfig {
   boostPadProgress: number[]; // 加速带所在赛道进度位置 [0.0 ~ 1.0]
   /** Environmental dressing. Defaults to a neon city. */
   scenery?: TrackScenery;
+  /** Region-specific visual theme layered over the base scenery. */
+  biome?: TrackBiome;
   /** Visual tunnel ranges expressed as [startProgress, endProgress]. */
   tunnelRanges?: [number, number][];
   /** Optional banked corners. Angle is radians; positive raises the right edge. */

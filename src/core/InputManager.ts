@@ -1,11 +1,11 @@
 import type { DriveInput } from '../types/game';
 
-type TouchControl = 'left' | 'right' | 'drift' | 'nitro' | 'brake' | 'reset';
+type TouchControl = 'left' | 'right' | 'throttle' | 'drift' | 'nitro' | 'brake' | 'reset';
 
 /**
  * Normalises keyboard + touch input into a single DriveInput snapshot.
- * Mobile players get automatic throttle (arcade style) because the spec only
- * asks for steering / drift / nitro buttons.
+ * Touch players have a dedicated throttle pedal; optional auto-throttle is
+ * available from the in-race mobile toolbar and is always off by default.
  */
 export class InputManager {
   readonly isTouchDevice: boolean;
@@ -14,6 +14,7 @@ export class InputManager {
   private readonly pressedControls = new Set<TouchControl>();
   private resetQueued = false;
   private interacted = false;
+  private autoThrottle = false;
 
   onFirstInteraction?: () => void;
 
@@ -126,10 +127,11 @@ export class InputManager {
       let steer = 0;
       if (this.keys.has('KeyA')) steer += 1;
       if (this.keys.has('KeyD')) steer -= 1;
-      if (this.isTouchDevice && throttle === 0 && !this.pressedControls.has('brake')) {
+      if (this.pressedControls.has('throttle')) throttle += 1;
+      if (this.pressedControls.has('brake')) throttle = -1;
+      if (this.autoThrottle && throttle === 0 && !this.pressedControls.has('brake')) {
         throttle = 1;
       }
-      if (this.pressedControls.has('brake')) throttle = -1;
       if (this.pressedControls.has('left')) steer += 1;
       if (this.pressedControls.has('right')) steer -= 1;
       return {
@@ -157,8 +159,11 @@ export class InputManager {
     let throttle = 0;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 1;
-    if (this.isTouchDevice && throttle === 0 && !this.pressedControls.has('brake')) throttle = 1;
+    if (this.pressedControls.has('throttle')) throttle += 1;
     if (this.pressedControls.has('brake')) throttle = -1;
+    if (this.autoThrottle && throttle === 0 && !this.pressedControls.has('brake')) {
+      throttle = 1;
+    }
     return {
       throttle: Math.max(-1, Math.min(1, throttle)),
       steer: this.steering,
@@ -168,6 +173,15 @@ export class InputManager {
         this.keys.has('ShiftRight') ||
         this.pressedControls.has('nitro'),
     };
+  }
+
+  get autoThrottleEnabled(): boolean {
+    return this.autoThrottle;
+  }
+
+  toggleAutoThrottle(): boolean {
+    this.autoThrottle = !this.autoThrottle;
+    return this.autoThrottle;
   }
 
   get isNitroHeld(): boolean {

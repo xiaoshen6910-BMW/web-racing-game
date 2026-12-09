@@ -225,6 +225,7 @@ class GameApp {
   private readonly previewCarEl = mustGet('menu-preview-car');
   private readonly startModeLabel = mustGet('start-mode-label');
   private readonly garageModal = mustGet('garage-modal');
+  private readonly fullscreenBtn = mustGet<HTMLButtonElement>('btn-fullscreen');
   private readonly garageCoinsEl = mustGet('garage-coins');
   private readonly garageCarNameEl = mustGet('garage-car-name');
   private readonly garageCarArchEl = mustGet('garage-car-arch');
@@ -406,6 +407,8 @@ class GameApp {
       this.showMenu();
     };
     this.hud.onChampNext = () => this.startNextChampionship();
+    this.hud.onAutoThrottleToggle = () => this.input.toggleAutoThrottle();
+    this.hud.setAutoThrottle(this.input.autoThrottleEnabled);
     this.hud.setMute(this.audio.isMuted);
     this.hud.setBestLap(this.save.getBestLap(this.trackConfig.id)?.timeMs ?? null);
 
@@ -728,6 +731,10 @@ class GameApp {
       this.startRace();
     });
     mustGet('btn-garage').addEventListener('click', () => this.openGarage(this.selectedCarId));
+    this.fullscreenBtn.addEventListener('click', () => {
+      void this.toggleFullscreen();
+    });
+    document.addEventListener('fullscreenchange', () => this.updateFullscreenButton());
     mustGet('btn-daily').addEventListener('click', () => this.openDaily());
     mustGet('btn-challenge').addEventListener('click', () => this.openChallenge());
     mustGet('daily-close').addEventListener('click', () => this.closeDaily());
@@ -988,6 +995,32 @@ class GameApp {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   };
+
+  private async toggleFullscreen(): Promise<void> {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      await document.documentElement.requestFullscreen();
+      const orientation = window.screen.orientation as ScreenOrientation & {
+        lock?: (orientation: string) => Promise<void>;
+      };
+      try {
+        await orientation.lock?.('landscape');
+      } catch {
+        // Orientation lock is optional on iOS Safari.
+      }
+    } catch {
+      // Fullscreen can be denied when the page is not a direct user gesture.
+    }
+  }
+
+  private updateFullscreenButton(): void {
+    this.fullscreenBtn.textContent = document.fullscreenElement
+      ? '退出全屏 // EXIT'
+      : '全屏游玩 // FULLSCREEN';
+  }
 
   private renderMenu(): void {
     this.menuCoinsEl.textContent = String(this.save.coins);
