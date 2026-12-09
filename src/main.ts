@@ -136,35 +136,35 @@ const FLAME_STYLES: { value: FlameColor; label: string; color: string }[] = [
 
 const MODE_RULES: Record<GameMode, { title: string; text: string }> = {
   TIME_TRIAL: {
-    title: '计时赛 // TIME TRIAL',
+    title: '计时赛',
     text: '单人挑战圈速，最佳幽灵车同步领跑；刷新赛道纪录可获得额外积分。',
   },
   AI_RACE: {
-    title: 'AI 排位赛 // AI RIVALS',
+    title: 'AI 排位赛',
     text: '与 5 台 AI 赛车同场竞速，按最终名次结算积分与奖金。',
   },
   ELIMINATION: {
-    title: '淘汰赛 // ELIMINATION',
+    title: '淘汰赛',
     text: '每 20 秒淘汰排名最后一位的赛车；末位倒计时会变红，坚持到最后。',
   },
   DRIFT_ATTACK: {
-    title: '漂移积分王 // DRIFT ATTACK',
+    title: '漂移积分王',
     text: '连续漂移累积积分与 x1~x5 连击；撞墙会清空积分，冲金银铜牌。',
   },
   HOT_PURSUIT: {
-    title: '警车通缉令 // HOT PURSUIT',
+    title: '警车通缉令',
     text: '三台警车追击；高速正撞与警车碰撞扣血，擦墙轻微损伤；冲过 3 个通缉检查点即可逃脱。',
   },
   SPLIT_SCREEN: {
-    title: '同屏双人 // SPLIT SCREEN',
+    title: '同屏双人',
     text: '左右分屏双视角。1P: WASD + Space + Left Shift；2P: 方向键 + Enter/Slash + Right Shift。',
   },
   ONLINE_1V1: {
-    title: '跨屏联机 // ONLINE 1V1',
+    title: '跨屏联机',
     text: 'PeerJS 点对点房间码；手机与电脑同场竞速，30Hz 同步位置、漂移与氮气状态。',
   },
   CHAMPIONSHIP: {
-    title: '生涯锦标赛 // CHAMPIONSHIP',
+    title: '生涯锦标赛',
     text: '三阶三站积分制；每站按名次获得积分，传奇杯夺冠解锁 APEX-PROTO。',
   },
 };
@@ -939,20 +939,20 @@ class GameApp {
         : rules.text;
     this.startModeLabel.textContent =
       this.selectedMode === 'AI_RACE'
-        ? `AI 排位赛 // AI RIVALS · 6 车`
+        ? `AI 排位赛 · 6 车`
         : this.selectedMode === 'ELIMINATION'
-          ? `淘汰赛 // ELIMINATION · 20 秒淘汰`
+          ? `淘汰赛 · 20 秒淘汰`
           : this.selectedMode === 'DRIFT_ATTACK'
-            ? `漂移积分王 // DRIFT ATTACK · ${this.trackConfig.laps} 圈`
+            ? `漂移积分王 · ${this.trackConfig.laps} 圈`
             : this.selectedMode === 'HOT_PURSUIT'
-              ? `警车通缉令 // HOT PURSUIT · 逃脱`
+              ? `警车通缉令 · 逃脱`
               : this.selectedMode === 'CHAMPIONSHIP'
-                ? `生涯锦标赛 // CHAMPIONSHIP · 第 ${this.save.championship.currentRound + 1} 站`
+                ? `生涯锦标赛 · 第 ${this.save.championship.currentRound + 1} 站`
                 : this.selectedMode === 'SPLIT_SCREEN'
-                  ? `同屏双人 // SPLIT SCREEN · ${this.trackConfig.laps} 圈`
+                  ? `同屏双人 · ${this.trackConfig.laps} 圈`
                   : this.selectedMode === 'ONLINE_1V1'
-                    ? '跨屏联机 // ONLINE 1V1 · 房间对战'
-                    : `计时赛 // TIME TRIAL · ${this.trackConfig.laps} 圈`;
+                    ? '跨屏联机 · 房间对战'
+                    : `计时赛 · ${this.trackConfig.laps} 圈`;
 
     this.ghostToggleEl.classList.toggle('is-hidden', this.selectedMode !== 'TIME_TRIAL');
     this.ghostToggleEl.classList.toggle('is-off', !this.ghostEnabled);
@@ -1632,7 +1632,7 @@ class GameApp {
     const cards = CHIP_DEFS.map((chip) => {
       const equipped = this.equippedChips.has(chip.id);
       const active = this.previewChip === chip.id || equipped ? 'is-active' : '';
-      const state = equipped ? '已装备 // EQUIPPED' : `${chip.labelEn} · ${chip.cost} CR`;
+      const state = equipped ? '已装备' : `单局 ${chip.cost} CR`;
       return `<button class="chip-card ${active}" type="button" data-chip="${chip.id}">
         <b>${chip.label}</b>
         <span>${state}</span>
@@ -1650,7 +1650,7 @@ class GameApp {
             ${this.equippedChips.has(preview.id) ? '已装备 // EQUIPPED' : `确认兑换 // REDEEM (${preview.cost} CR)`}
           </button>
         </div>`
-      : `<div class="chip-preview chip-preview-empty">点击芯片查看详情；确认兑换后才会扣除积分。</div>`;
+      : '';
     this.chipShopEl.innerHTML = cards + prompt;
   }
 
@@ -2754,6 +2754,7 @@ class GameApp {
       this.selectedMode === 'HOT_PURSUIT' &&
         !this.paused &&
         (this.state === 'COUNTDOWN' || this.state === 'RACING'),
+      this.race?.getNearestPoliceDistance() ?? Infinity,
     );
     const crowdActive =
       !this.paused && (this.state === 'COUNTDOWN' || this.state === 'RACING');

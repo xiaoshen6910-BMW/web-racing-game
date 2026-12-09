@@ -26,7 +26,7 @@ import { TRACKS } from '../config/tracks';
 const SAVE_KEY = 'neon-velocity-save-v1';
 
 const DEFAULT_UNLOCKED_TRACK_IDS: readonly string[] = [
-  'suzuka-figure-8',
+  'shanghai-circuit',
   'monza-temple',
   'monaco-harbor',
   'spa-forest',

@@ -707,6 +707,21 @@ export class RaceManager {
     };
   }
 
+  getNearestPoliceDistance(): number {
+    if (this.mode !== 'HOT_PURSUIT') return Infinity;
+    const px = this.player.physics.position.x;
+    const pz = this.player.physics.position.z;
+    let nearest = Infinity;
+    for (const bot of this.bots) {
+      if (!bot.isPolice || bot.eliminated || bot.finished) continue;
+      nearest = Math.min(
+        nearest,
+        Math.hypot(bot.physics.position.x - px, bot.physics.position.z - pz),
+      );
+    }
+    return nearest;
+  }
+
   getPursuitState(): PursuitState {
     return {
       health: Math.ceil(this.playerHealth),

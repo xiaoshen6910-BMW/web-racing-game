@@ -33,12 +33,12 @@ export class SynthAudio {
   private roadGain: GainNode | null = null;
   private sirenGain: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
-  private sirenLfo: OscillatorNode | null = null;
-  private sirenLfoGain: GainNode | null = null;
+  private sirenHarmonic: OscillatorNode | null = null;
   private sirenFilter: BiquadFilterNode | null = null;
   private sirenActive = false;
   private sirenWail = true;
   private sirenModeChanged = 0;
+  private sirenDistance = Infinity;
   private crowdGain: GainNode | null = null;
   private crowdSwellGain: GainNode | null = null;
   private crowdClapGain: GainNode | null = null;
@@ -231,26 +231,25 @@ export class SynthAudio {
     const sirenOsc = context.createOscillator();
     sirenOsc.type = 'sawtooth';
     sirenOsc.frequency.value = 1080;
+    const sirenHarmonic = context.createOscillator();
+    sirenHarmonic.type = 'square';
+    sirenHarmonic.frequency.value = 1620;
+    const harmonicGain = context.createGain();
+    harmonicGain.gain.value = 0.36;
     const sirenFilter = context.createBiquadFilter();
     sirenFilter.type = 'bandpass';
-    sirenFilter.frequency.value = 1100;
-    sirenFilter.Q.value = 1.15;
-    const sirenLfo = context.createOscillator();
-    sirenLfo.type = 'sine';
-    sirenLfo.frequency.value = 0.55;
-    const sirenLfoGain = context.createGain();
-    sirenLfoGain.gain.value = 400;
+    sirenFilter.frequency.value = 1200;
+    sirenFilter.Q.value = 3.5;
     sirenOsc.connect(sirenFilter);
+    sirenHarmonic.connect(harmonicGain);
+    harmonicGain.connect(sirenFilter);
     sirenFilter.connect(sirenGain);
-    sirenLfo.connect(sirenLfoGain);
-    sirenLfoGain.connect(sirenOsc.frequency);
     sirenOsc.start();
-    sirenLfo.start();
+    sirenHarmonic.start();
     this.sirenGain = sirenGain;
     this.sirenOsc = sirenOsc;
+    this.sirenHarmonic = sirenHarmonic;
     this.sirenFilter = sirenFilter;
-    this.sirenLfo = sirenLfo;
-    this.sirenLfoGain = sirenLfoGain;
 
     // Three stacked vocal formants turn pink noise into a packed grandstand.
     // 450 Hz / 950 Hz / 2400 Hz approximate an open, cheering "ah" vowel.
@@ -353,40 +352,61 @@ export class SynthAudio {
     }
   }
 
-  setSiren(active: boolean): void {
-    if (this.sirenActive === active) return;
-    this.sirenActive = active;
+  setSiren(active: boolean, distance = Infinity): void {
     const context = this.context;
-    if (context && this.sirenGain) {
-      // Loud, compressed sawtooth siren rather than the old muted low wave.
-      this.sirenGain.gain.setTargetAtTime(active ? 0.14 : 0, context.currentTime, 0.07);
-      if (active) {
-        this.sirenModeChanged = context.currentTime;
-        this.sirenWail = true;
-        this.applySirenMode(context.currentTime);
-      }
+    this.sirenDistance = Number.isFinite(distance) ? distance : Infinity;
+    if (!context || !this.sirenGain) return;
+    if (this.sirenActive === active) {
+      if (active) this.updateSiren(context.currentTime);
+      return;
+    }
+    this.sirenActive = active;
+    this.sirenModeChanged = context.currentTime;
+    if (active) {
+      this.sirenWail = this.sirenDistance > 25;
+      this.updateSiren(context.currentTime);
+    } else {
+      this.sirenGain.gain.setTargetAtTime(0, context.currentTime, 0.07);
     }
   }
 
-  private applySirenMode(now: number): void {
-    if (!this.sirenOsc || !this.sirenFilter || !this.sirenLfo || !this.sirenLfoGain) return;
-    // Wail: slow 680-1480 Hz sweep. Yelp: fast, urgent alternating sweep.
-    this.sirenLfo.type = this.sirenWail ? 'sine' : 'square';
-    this.sirenLfo.frequency.setTargetAtTime(this.sirenWail ? 0.55 : 3.6, now, 0.08);
-    this.sirenLfoGain.gain.setTargetAtTime(this.sirenWail ? 400 : 380, now, 0.08);
-    this.sirenOsc.frequency.setTargetAtTime(1080, now, 0.06);
-    this.sirenFilter?.frequency.setTargetAtTime(this.sirenWail ? 1050 : 1450, now, 0.08);
+  private updateSiren(now: number): void {
+    if (!this.sirenOsc || !this.sirenHarmonic || !this.sirenFilter || !this.sirenGain) return;
+    const yelp = this.sirenDistance <= 25;
+    if (yelp !== !this.sirenWail) {
+      this.sirenWail = !yelp;
+      this.sirenModeChanged = now;
+    }
+    let frequency: number;
+    if (yelp) {
+      // 3.2 sweeps per second, 720-1580 Hz, crisp and urgent.
+      const phase = (now * 3.2) % 1;
+      const triangle = 1 - Math.abs(phase * 2 - 1);
+      frequency = 720 + triangle * 860;
+    } else {
+      // Asymmetric wail: 1.1 s rising, 1.8 s falling, 620-1550 Hz.
+      const cycle = (now - this.sirenModeChanged) % 2.9;
+      if (cycle < 1.1) {
+        const t = cycle / 1.1;
+        const smooth = t * t * (3 - 2 * t);
+        frequency = 620 + smooth * 930;
+      } else {
+        const t = (cycle - 1.1) / 1.8;
+        const smooth = t * t * (3 - 2 * t);
+        frequency = 1550 - smooth * 930;
+      }
+    }
+    this.sirenOsc.frequency.setTargetAtTime(frequency, now, 0.018);
+    this.sirenHarmonic.frequency.setTargetAtTime(frequency * 1.5, now, 0.018);
+    this.sirenFilter.frequency.setTargetAtTime(yelp ? 1420 : 1100, now, 0.05);
+    this.sirenGain.gain.setTargetAtTime(yelp ? 0.17 : 0.135, now, 0.045);
   }
 
   update(state: EngineAudioState): void {
     const context = this.context;
     if (!context || !this.started) return;
     const now = context.currentTime;
-    if (this.sirenActive && now - this.sirenModeChanged > 2.4) {
-      this.sirenModeChanged = now;
-      this.sirenWail = !this.sirenWail;
-      this.applySirenMode(now);
-    }
+    if (this.sirenActive) this.updateSiren(now);
     const speedRatio = Math.max(0, Math.min(1.2, Math.abs(state.speed) / Math.max(1, state.maxSpeed)));
     const throttle = Math.max(0, Math.min(1, state.throttle));
     const engineActive = this.racing ? 1 : 0;

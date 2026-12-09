@@ -255,18 +255,14 @@
               <div class="setup-scroll">
               <div class="lobby-title"><span>比赛设置 // RACE SETUP</span><em>01</em></div>
               <div class="mode-switch" id="mode-switch">
-                <button class="mode-btn" type="button" data-mode="TIME_TRIAL">计时赛 // TIME</button>
-                <button class="mode-btn" type="button" data-mode="AI_RACE">AI 排位 // AI</button>
-                <button class="mode-btn" type="button" data-mode="ELIMINATION">淘汰赛 // ELIM</button>
-                <button class="mode-btn" type="button" data-mode="DRIFT_ATTACK">漂移王 // DRIFT</button>
-                <button class="mode-btn" type="button" data-mode="HOT_PURSUIT">通缉令 // PURSUIT</button>
-                <button class="mode-btn" type="button" data-mode="CHAMPIONSHIP">锦标赛 // CHAMP</button>
-                <button class="mode-btn" type="button" data-mode="SPLIT_SCREEN">同屏双人 // 2P</button>
-                <button class="mode-btn" type="button" data-mode="ONLINE_1V1">跨屏联机 // ONLINE</button>
-              </div>
-              <div id="mode-rules" class="mode-rules">
-                <b id="mode-rules-title">计时赛 // TIME TRIAL</b>
-                <span id="mode-rules-text">单人挑战最佳圈速，幽灵车同步领跑。</span>
+                <button class="mode-btn" type="button" data-mode="TIME_TRIAL">计时赛</button>
+                <button class="mode-btn" type="button" data-mode="AI_RACE">AI 排位</button>
+                <button class="mode-btn" type="button" data-mode="ELIMINATION">淘汰赛</button>
+                <button class="mode-btn" type="button" data-mode="DRIFT_ATTACK">漂移王</button>
+                <button class="mode-btn" type="button" data-mode="HOT_PURSUIT">通缉令</button>
+                <button class="mode-btn" type="button" data-mode="CHAMPIONSHIP">锦标赛</button>
+                <button class="mode-btn" type="button" data-mode="SPLIT_SCREEN">双人分屏</button>
+                <button class="mode-btn" type="button" data-mode="ONLINE_1V1">跨屏联机</button>
               </div>
               <div class="lobby-label">赛道 // CIRCUIT</div>
               <div id="track-category-tabs" class="track-category-tabs"></div>
@@ -283,29 +279,14 @@
                 </span>
                 <span id="ghost-toggle-state" class="ghost-toggle-state">开启 // ON</span>
               </button>
-              <div class="weather-control">
-                <div class="lobby-label">天气 // WEATHER</div>
-                <div class="weather-switch" id="weather-switch">
-                  <button class="weather-btn" type="button" data-weather="DAYLIGHT_CLEAR">白昼 // DAYLIGHT</button>
-                  <button class="weather-btn" type="button" data-weather="SUNSET_CLEAR">黄昏 // SUNSET</button>
-                  <button class="weather-btn is-active" type="button" data-weather="MIDNIGHT_NEON">午夜 // MIDNIGHT</button>
-                  <button class="weather-btn" type="button" data-weather="HEAVY_RAIN">暴雨 // STORM</button>
-                </div>
-              </div>
-              </div>
-              <div class="setup-footer">
-                <div id="chip-shop" class="chip-shop" aria-label="赛前黑科技芯片"></div>
-                <div class="menu-actions">
-                  <button id="btn-start" class="primary-btn" type="button">
-                    <span class="btn-glow"></span>
-                    <span class="btn-label">开始比赛 // START ENGINE</span>
-                    <span class="btn-sub" id="start-mode-label">TIME TRIAL · 3 LAPS</span>
-                  </button>
-                </div>
               </div>
             </section>
 
-            <div class="lobby-center" aria-hidden="true">
+            <div class="lobby-center">
+              <div id="mode-rules" class="mode-rules center-mode-rules">
+                <b id="mode-rules-title">计时赛</b>
+                <span id="mode-rules-text">单人挑战最佳圈速，幽灵车同步领跑。</span>
+              </div>
               <div class="preview-tag">实车预览 // MACHINE <span id="menu-preview-car">SUPRA-98</span></div>
               <div class="preview-line"></div>
             </div>
@@ -315,6 +296,29 @@
               <div id="car-list" class="car-list"></div>
               <div id="car-stats" class="car-stats"></div>
             </section>
+          </div>
+
+          <div class="launch-console">
+            <div class="console-weather-block">
+              <div class="console-label">天气选择</div>
+              <div class="weather-switch" id="weather-switch">
+                <button class="weather-btn" type="button" data-weather="DAYLIGHT_CLEAR">白昼</button>
+                <button class="weather-btn" type="button" data-weather="SUNSET_CLEAR">黄昏</button>
+                <button class="weather-btn is-active" type="button" data-weather="MIDNIGHT_NEON">午夜</button>
+                <button class="weather-btn" type="button" data-weather="HEAVY_RAIN">暴雨</button>
+              </div>
+            </div>
+            <div class="console-chip-block">
+              <div class="console-label">赛前黑科技</div>
+              <div id="chip-shop" class="chip-shop" aria-label="赛前黑科技芯片"></div>
+            </div>
+            <div class="console-start-block">
+              <button id="btn-start" class="primary-btn launch-start" type="button">
+                <span class="btn-glow"></span>
+                <span class="btn-label">开始比赛</span>
+                <span class="btn-sub" id="start-mode-label">计时赛 · 3 圈</span>
+              </button>
+            </div>
           </div>
 
           <footer class="menu-footer menu-footer-bar">
