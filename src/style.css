@@ -7705,3 +7705,258 @@ body.weather-storm .menu-screen {
     display: none;
   }
 }
+
+/* ==================================================================
+   V4.3 — GARAGE PANEL FIT / INTERNAL SCROLL
+   ================================================================== */
+
+/* The side drawer itself is the fixed viewport shell. Header, scroll body
+   and footer are independent rows so no card can ever collapse silently. */
+.garage-modal .garage-card {
+  display: flex;
+  flex-direction: column;
+  top: 16px;
+  right: 0;
+  bottom: 16px;
+  height: auto;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+
+.garage-modal .garage-header {
+  flex: 0 0 auto;
+  min-height: auto;
+  overflow: visible;
+}
+
+.garage-modal .garage-body {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.garage-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 14px 4px 12px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--theme-rgb), 0.52) rgba(255, 255, 255, 0.035);
+}
+
+.garage-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.garage-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.garage-scroll::-webkit-scrollbar-thumb {
+  background: rgba(var(--theme-rgb), 0.52);
+  border-radius: 8px;
+}
+
+/* Nothing inside the scroller may be squeezed to make 16 cars fit. */
+.garage-scroll > * {
+  flex: 0 0 auto;
+  min-height: auto;
+}
+
+/* Compact 4-column car index; all 16 still fit, but never exceed 148px. */
+.garage-modal .garage-car-tabs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 148px;
+  min-height: 0;
+  padding-right: 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--theme-rgb), 0.46) rgba(255, 255, 255, 0.03);
+}
+
+.garage-modal .garage-car-tabs::-webkit-scrollbar {
+  width: 4px;
+}
+
+.garage-modal .garage-car-tabs::-webkit-scrollbar-thumb {
+  background: rgba(var(--theme-rgb), 0.46);
+}
+
+.garage-modal .garage-tab {
+  min-height: 32px;
+  padding: 6px 4px;
+  font-size: 13px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The profile is a protected content card: it expands to its natural
+   height inside the scroller and is never clipped by a flex squeeze. */
+.garage-modal .garage-profile {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: auto;
+  max-height: none;
+  margin: 0;
+  overflow: visible;
+}
+
+.garage-modal .garage-profile .vehicle-profile-head,
+.garage-modal .garage-profile .vehicle-profile-badge,
+.garage-modal .garage-profile p,
+.garage-modal .garage-profile .vehicle-profile-rec {
+  overflow: visible;
+  white-space: normal;
+}
+
+.garage-modal .garage-footer {
+  position: relative;
+  bottom: auto;
+  flex: 0 0 auto;
+  min-height: auto;
+  margin: 0;
+  padding-top: 10px;
+  padding-bottom: 0;
+  overflow: visible;
+  background: linear-gradient(180deg, rgba(5, 7, 18, 0.76), rgba(5, 7, 18, 0.99) 42%);
+}
+
+/* Mobile landscape: full-screen garage, two-row car matrix and a scrollable
+   middle section. The 3D bay remains visible behind desktop drawers only. */
+@media (orientation: landscape) and (max-width: 960px) {
+  .garage-modal .garage-card {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    max-height: 100dvh;
+    padding:
+      max(6px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      max(5px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+    border: 0;
+    border-left: 0;
+    clip-path: none;
+    animation: none;
+  }
+
+  .garage-modal .garage-header {
+    gap: 8px;
+    padding-bottom: 6px;
+  }
+
+  .garage-modal .garage-header h2 {
+    margin: 2px 0 1px;
+    font-size: 22px;
+    line-height: 1;
+  }
+
+  .garage-modal .garage-header p {
+    font-size: 13px;
+    letter-spacing: 0.04em;
+  }
+
+  .garage-modal .garage-wallet {
+    font-size: 13px;
+  }
+
+  .garage-modal .garage-wallet b {
+    font-size: 18px;
+  }
+
+  .garage-scroll {
+    gap: 6px;
+    padding: 6px 3px 8px 0;
+  }
+
+  .garage-modal .garage-car-tabs {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 4px;
+    max-height: 148px;
+  }
+
+  .garage-modal .garage-tab {
+    min-height: 30px;
+    padding: 4px 2px;
+    font-size: 13px;
+  }
+
+  .garage-modal .garage-stats {
+    gap: 4px 10px;
+    padding-top: 2px;
+  }
+
+  .garage-modal .garage-stat {
+    padding-bottom: 2px;
+    font-size: 13px;
+  }
+
+  .garage-modal .garage-profile {
+    margin: 2px 0;
+    padding: 8px 10px;
+  }
+
+  .garage-modal .garage-profile p {
+    margin-top: 4px;
+    line-height: 1.42;
+  }
+
+  .garage-modal .garage-profile .vehicle-profile-head,
+  .garage-modal .garage-profile .vehicle-profile-head em,
+  .garage-modal .garage-profile .vehicle-profile-rec {
+    font-size: 13px;
+  }
+
+  .garage-modal .garage-section {
+    gap: 5px;
+  }
+
+  .garage-modal .garage-footer {
+    gap: 8px;
+    padding-top: 5px;
+  }
+
+  .garage-modal .garage-footer p {
+    display: none;
+  }
+
+  .garage-modal .garage-footer .ghost-btn {
+    min-height: 32px;
+    padding: 5px 14px;
+    font-size: 13px;
+  }
+
+  .garage-live-label {
+    display: none;
+  }
+}
+
+@media (orientation: landscape) and (max-width: 960px) and (max-height: 400px) {
+  .garage-modal .garage-header h2 {
+    font-size: 20px;
+  }
+
+  .garage-scroll {
+    gap: 5px;
+  }
+
+  .garage-modal .garage-car-tabs {
+    max-height: 104px;
+  }
+}
